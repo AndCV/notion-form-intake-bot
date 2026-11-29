@@ -124,11 +124,11 @@
     <a href="/" class="brand">ACV</a>
     {% if request.session.get("auth") %}
     <nav class="desk">
-      <a href="/" class="{{ 'on' if request.url.path == '/' }}">Inicio</a>
-      <a href="/servicios" class="{{ 'on' if request.url.path.startswith('/servicios') }}">Servicios</a>
-      <a href="/pagos" class="{{ 'on' if request.url.path.startswith('/pagos') }}">Pagos</a>
-      <a href="/resumen" class="{{ 'on' if request.url.path.startswith('/resumen') }}">Resumen</a>
-      <a href="/colaboradores" class="{{ 'on' if request.url.path.startswith('/colaboradores') }}">Colaboradores</a>
+      <a href="/" class="{{ 'on' if request.url.path == '/' }}">Agenda</a>
+      <a href="/servicios" class="{{ 'on' if request.url.path.startswith('/servicios') }}">Resumen mensual</a>
+      <a href="/pagos" class="{{ 'on' if request.url.path.startswith('/pagos') }}">Cobros</a>
+      <a href="/resumen" class="{{ 'on' if request.url.path.startswith('/resumen') }}">Resumen anual</a>
+      <a href="/colaboradores" class="{{ 'on' if request.url.path.startswith('/colaboradores') }}">Equipo</a>
       <form method="post" action="/logout">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <button type="submit">Salir</button>
@@ -142,14 +142,14 @@
 </main>
 {% if request.session.get("auth") %}
 <nav class="tabbar" aria-label="Principal">
-  <a href="/" class="{{ 'on' if request.url.path == '/' }}">Inicio</a>
-  <a href="/servicios" class="{{ 'on' if request.url.path.startswith('/servicios') }}">Servicios</a>
-  <a href="/pagos" class="{{ 'on' if request.url.path.startswith('/pagos') }}">Pagos</a>
+  <a href="/" class="{{ 'on' if request.url.path == '/' }}">Agenda</a>
+  <a href="/servicios" class="{{ 'on' if request.url.path.startswith('/servicios') }}">Resumen mensual</a>
+  <a href="/pagos" class="{{ 'on' if request.url.path.startswith('/pagos') }}">Cobros</a>
   <details class="more">
     <summary>Más</summary>
     <div class="sheet">
-      <a href="/resumen">Resumen</a>
-      <a href="/colaboradores">Colaboradores</a>
+      <a href="/resumen">Resumen anual</a>
+      <a href="/colaboradores">Equipo</a>
       <form method="post" action="/logout">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <button type="submit">Salir</button>

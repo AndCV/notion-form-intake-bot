@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Pagos{% endblock %}
+{% block title %}Cobros{% endblock %}
 
 {% macro event_form(e) %}
 <form method="post" action="/pagos/movimientos/{{ e.id }}/asignar" class="assign">
@@ -24,7 +24,7 @@
 {% endmacro %}
 
 {% block content %}
-<div class="page-head"><h1>Pagos</h1></div>
+<div class="page-head"><h1>Cobros</h1></div>
 <p class="muted" style="margin-top:-8px">
   Se leen de tu Gmail: el estado de cuenta del Banco Nacional (cobros, una vez al mes) y los envíos de Wink (pagos a colaboradores).
   {% if last_sync %}Última revisión: {{ last_sync.finished_at | dmy }}.{% else %}Todavía no se ha revisado el correo.{% endif %}
