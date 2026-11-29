@@ -8,8 +8,14 @@
     <h1>{{ title }}</h1>
     <a class="btn secondary small" href="{{ next }}" aria-label="Mes siguiente">&rarr;</a>
   </div>
-  <a class="btn small act" href="/servicios/nuevo">+ Nuevo servicio</a>
+  {% if not home %}<a class="btn small act" href="/servicios/nuevo">+ Nuevo servicio</a>{% endif %}
 </div>
+
+{% if home %}
+<div style="display:flex;justify-content:center;margin:4px 0 16px">
+  <a class="btn new-service" href="/servicios/nuevo">+ Nuevo servicio</a>
+</div>
+{% endif %}
 
 {% if next_service %}
 <a class="card next" href="/servicios/{{ next_service.id }}">
@@ -82,6 +88,7 @@
 {% endif %}
 
 <style>
+  .new-service { padding: 14px 32px; font-size: 17px; min-width: 60%; text-align: center; }
   .next { display: block; text-decoration: none; color: inherit; border-left: 3px solid var(--teal); }
   .eyebrow { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--teal); font-weight: 600; }
   .next-title { font-size: 19px; font-weight: 700; margin: 4px 0; }
