@@ -284,6 +284,7 @@ def create_app(config: Config | None = None, senders: Senders | None = None) -> 
                 weeks=weeks,
                 today=today(),
                 next_service=next_service,
+                home=home,
                 weekday_names=["Lu", "Ma", "Mi", "Ju", "Vi", "Sá", "Do"],
             )
 
