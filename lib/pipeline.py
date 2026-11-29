@@ -42,13 +42,20 @@ class Senders:
     send_receipt_email: Callable[..., dict]
     # (config, collaborator_name, description, amount, receipt_number, issue_date)
     build_receipt_pdf: Callable[..., bytes]
+    # Sent from the edit screen when a billed service's price changes.
+    send_price_credit_email: Callable[..., dict] | None = None
 
 
 def default_senders() -> Senders:
     # Imported here so importing this module stays cheap (WeasyPrint and the
     # Google client load only when something is actually sent).
     from .calendar_client import CalendarRepository
-    from .email_client import send_confirmation_email, send_invoice_email, send_receipt_email
+    from .email_client import (
+        send_confirmation_email,
+        send_invoice_email,
+        send_price_credit_email,
+        send_receipt_email,
+    )
     from .ics import build_ics
     from .invoicing import build_invoice_pdf, build_receipt_pdf
 
@@ -66,6 +73,7 @@ def default_senders() -> Senders:
         build_invoice_pdf=build_invoice_pdf,
         send_receipt_email=send_receipt_email,
         build_receipt_pdf=build_receipt_pdf,
+        send_price_credit_email=send_price_credit_email,
     )
 
 

@@ -1,12 +1,53 @@
 {% extends "base.html" %}
 {% block title %}{{ title }}{% endblock %}
 {% block content %}
+
+{% if next_service %}
+<a class="card next" href="/servicios/{{ next_service.id }}">
+  <div class="eyebrow">Próximo trabajo</div>
+  <div class="next-title">{{ next_service.client_name }} <span class="muted">· {{ next_service.job }}</span></div>
+  <div class="meta">
+    {% set days = (next_service.service_date - today).days %}
+    {% if days == 0 %}<strong class="ok">Hoy</strong>
+    {% elif days == 1 %}<strong>Mañana</strong>
+    {% else %}En {{ days }} días{% endif %}
+    · {{ next_service.service_date | dmy }}
+    {% if next_service.collaborator_name %} · {{ next_service.collaborator_name }}{% endif %}
+  </div>
+</a>
+{% endif %}
+
 <div class="nav">
-  <a class="btn secondary small" href="{{ prev }}">&larr;</a>
+  <a class="btn secondary small" href="{{ prev }}" aria-label="Mes anterior">&larr;</a>
   <h1 style="margin:0">{{ title }}</h1>
-  <a class="btn secondary small" href="{{ next }}">&rarr;</a>
+  <a class="btn secondary small" href="{{ next }}" aria-label="Mes siguiente">&rarr;</a>
 </div>
 
+<div class="card calendar" style="padding:10px">
+  <div class="cal-head">
+    {% for d in weekday_names %}<div>{{ d }}</div>{% endfor %}
+  </div>
+  {% for week in weeks %}
+  <div class="cal-week">
+    {% for day, in_month, items in week %}
+      {% if items|length == 1 %}
+        <a class="cal-day{% if not in_month %} out{% endif %}{% if day == today %} today{% endif %}"
+           href="/servicios/{{ items[0].id }}">
+          <span>{{ day.day }}</span>
+          <i class="dots">{% for s in items %}<b></b>{% endfor %}</i>
+        </a>
+      {% else %}
+        <div class="cal-day{% if not in_month %} out{% endif %}{% if day == today %} today{% endif %}">
+          <span>{{ day.day }}</span>
+          {% if items %}<i class="dots">{% for s in items %}<b></b>{% endfor %}</i>{% endif %}
+        </div>
+      {% endif %}
+    {% endfor %}
+  </div>
+  {% endfor %}
+</div>
+
+<h2>Ganancias del mes</h2>
 <div class="stats">
   <div class="stat"><b>{{ totals.count }}</b><span>Servicios</span></div>
   <div class="stat"><b>{{ totals.price | money }}</b><span>Facturado</span></div>
@@ -35,4 +76,20 @@
   <p class="muted" style="padding:14px;margin:0">No hay servicios en este mes.</p>
   {% endfor %}
 </div>
+
+<style>
+  .next { display: block; text-decoration: none; color: inherit; border-left: 3px solid var(--teal); }
+  .eyebrow { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--teal); font-weight: 600; }
+  .next-title { font-size: 19px; font-weight: 700; margin: 4px 0; }
+  .calendar .cal-head, .calendar .cal-week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+  .calendar .cal-head div { text-align: center; font-size: 12px; color: var(--gray); padding: 4px 0; font-weight: 600; }
+  .cal-day { display: flex; flex-direction: column; align-items: center; justify-content: center;
+             min-height: 44px; border-radius: 10px; color: var(--text); text-decoration: none; font-size: 15px; }
+  .cal-day.out { color: #4A5164; }
+  .cal-day.today { outline: 1px solid var(--teal); }
+  .cal-day.today span { color: var(--teal); font-weight: 700; }
+  a.cal-day:hover { background: var(--pill); }
+  .cal-day .dots { display: flex; gap: 3px; margin-top: 3px; font-style: normal; }
+  .cal-day .dots b { width: 5px; height: 5px; border-radius: 50%; background: var(--teal); display: block; }
+</style>
 {% endblock %}

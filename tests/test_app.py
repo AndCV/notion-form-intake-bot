@@ -47,6 +47,7 @@ class FakeSenders:
         self.calendar, self.confirmations, self.invoices = [], [], []
         self.receipts, self.receipt_pdfs = [], []
         self.calendar_error = self.receipt_error = None
+        self.price_credits, self.price_credit_error = [], None
         self.refused = {}
 
     def senders(self):
@@ -58,7 +59,14 @@ class FakeSenders:
             build_invoice_pdf=lambda cfg, sub, number, issued: b"%PDF",
             send_receipt_email=self._receipt,
             build_receipt_pdf=self._receipt_pdf,
+            send_price_credit_email=self._price_credit,
         )
+
+    def _price_credit(self, config, to_emails, **details):
+        if self.price_credit_error:
+            raise RuntimeError(self.price_credit_error)
+        self.price_credits.append(dict(emails=list(to_emails), **details))
+        return {}
 
     def _receipt(self, config, to_name, to_email, details, pdf, number):
         if self.receipt_error:
@@ -414,11 +422,46 @@ def test_edit_never_resends_or_renumbers(client, fake):
 
     response = client.post(f"/servicios/{sid}/editar", data=data, follow_redirects=False)
 
-    assert response.headers["location"].endswith("?aviso=calendario")
+    assert "aviso=calendario" in response.headers["location"]
     [row] = _rows("SELECT * FROM services WHERE id = %s", (sid,))
     assert (row["client_name"], row["price"], row["invoice_number"]) == ("Cliente B", 18000, "0000042")
     assert [r["email"] for r in _rows("SELECT email FROM service_emails")] == ["c@example.com"]
+    # The price change is the one email an edit may send; confirmation and invoice never resend.
     assert len(fake.confirmations) == 1 and len(fake.invoices) == 1
+    assert len(fake.price_credits) == 1 and fake.price_credits[0]["new_price"] == "₡18.000"
+    assert "precio=precio" in response.headers["location"]
+
+
+def test_price_change_on_an_invoiced_service_sends_a_credit_note_with_the_new_price(client, fake):
+    """protects: the client learns the new price by email when a billed price changes;
+    fails_when: no note is sent, or the note carries the old price or the wrong difference;
+    no_claim: the email's HTML layout is not checked here."""
+    _login(client)
+    sid = _service_id(_create(client, price="12000"))
+    data = _service_fields(price="15000")
+    data |= {"csrf": _csrf(client, f"/servicios/{sid}/editar"), "emails": ["c@example.com"]}
+
+    response = client.post(f"/servicios/{sid}/editar", data=data, follow_redirects=False)
+
+    assert "precio=precio" in response.headers["location"]
+    [note] = fake.price_credits
+    assert note["emails"] == ["c@example.com"]
+    assert (note["old_price"], note["new_price"], note["difference"]) == ("₡12.000", "₡15.000", "+₡3.000")
+
+
+def test_unchanged_price_sends_no_credit_note(client, fake):
+    """protects: saving other fields does not bill the client again;
+    fails_when: a note is sent without a price change;
+    no_claim: none beyond protects."""
+    _login(client)
+    sid = _service_id(_create(client))
+    data = _service_fields(client_name="Otro nombre")
+    data |= {"csrf": _csrf(client, f"/servicios/{sid}/editar"), "emails": ["c@example.com"]}
+
+    response = client.post(f"/servicios/{sid}/editar", data=data, follow_redirects=False)
+
+    assert "precio" not in response.headers["location"]
+    assert fake.price_credits == []
 
 
 def test_collaborator_cannot_change_after_receipt_was_sent(client, fake):

@@ -260,3 +260,55 @@ def send_receipt_email(
             [(f"recibo-{receipt_number}.pdf", pdf_bytes, "application/pdf")],
         ),
     )
+
+
+def send_price_credit_email(
+    config: Config,
+    to_emails: list[str],
+    *,
+    client_name: str,
+    job: str,
+    service_date: str,
+    invoice_number: str,
+    old_price: str,
+    new_price: str,
+    difference: str,
+) -> dict[str, tuple[int, bytes]]:
+    """Credit-note style notice that a billed service's price changed.
+
+    All amounts are already formatted strings (the same currency format the
+    invoice uses), so this module stays free of money logic."""
+    rows = [
+        ("Factura", invoice_number),
+        ("Cliente", client_name),
+        ("Trabajo", job),
+        ("Fecha", service_date),
+        ("Precio anterior", old_price),
+        ("Precio nuevo", new_price),
+    ]
+    rows_html = "".join(
+        f'<tr><td style="color:{_GRAY};padding:6px 24px 6px 0;border-bottom:1px solid #DDE0EA;">{escape(label)}</td>'
+        f'<td style="padding:6px 0;border-bottom:1px solid #DDE0EA;text-align:right;"><strong>{escape(value)}</strong></td></tr>'
+        for label, value in rows
+    )
+    html = _wrap_email_html(
+        f'<p style="margin:0 0 4px 0;font-size:12px;letter-spacing:.08em;color:{_GRAY};">NOTA DE CRÉDITO · AJUSTE DE PRECIO</p>'
+        f'<p style="margin:0 0 16px 0;font-size:20px;font-weight:bold;color:{_NAVY};">Precio actualizado</p>'
+        f"<p>Hola {escape(client_name)},</p>"
+        "<p>Te escribimos para informarte que el precio de tu servicio cambió. "
+        "Este es el detalle del ajuste:</p>"
+        f'<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;max-width:460px;">{rows_html}'
+        f'<tr><td style="padding:10px 24px 0 0;color:{_NAVY};font-weight:bold;">Diferencia</td>'
+        f'<td style="padding:10px 0 0 0;text-align:right;color:{_NAVY};font-weight:bold;">{escape(difference)}</td></tr>'
+        "</table>"
+        "<p>Si tienes alguna duda sobre este ajuste, responde a este correo.</p>"
+        f"{_signature_html(config)}"
+    )
+    return _send(
+        config,
+        OutgoingEmail(
+            to_emails,
+            f"Nota de crédito · ajuste de precio, factura {invoice_number}",
+            html,
+        ),
+    )

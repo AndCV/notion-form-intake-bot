@@ -9,6 +9,7 @@ Run locally:
 
 from __future__ import annotations
 
+import calendar
 import secrets
 import sys
 import uuid
@@ -206,8 +207,8 @@ def create_app(config: Config | None = None, senders: Senders | None = None) -> 
                 "start_url": "/",
                 "scope": "/",
                 "display": "standalone",
-                "background_color": "#F6F7FB",
-                "theme_color": "#0F226F",
+                "background_color": "#000000",
+                "theme_color": "#000000",
                 "lang": "es",
                 "icons": [
                     {"src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png"},
@@ -256,26 +257,41 @@ def create_app(config: Config | None = None, senders: Senders | None = None) -> 
 
     # --- services ------------------------------------------------------------
 
-    def month_page(request: Request, year: int, month: int):
+    def month_page(request: Request, year: int, month: int, home: bool = False):
         start, end = _month_range(year, month)
         prev_y, prev_m = (year - 1, 12) if month == 1 else (year, month - 1)
         next_y, next_m = (year + 1, 1) if month == 12 else (year, month + 1)
         with conn() as c:
+            services = db.list_services(c, start, end)
+            by_day: dict[date, list[dict[str, Any]]] = {}
+            for s in services:
+                by_day.setdefault(s["service_date"], []).append(s)
+            # Monday-first weeks, padded with the neighbouring months' days.
+            weeks = [
+                [(day, day.month == month, by_day.get(day, [])) for day in week]
+                for week in calendar.Calendar(firstweekday=0).monthdatescalendar(year, month)
+            ]
+            upcoming = db.upcoming_services(c, today(), 1) if home else []
+            next_service = upcoming[0] if upcoming else None
             return render(
                 request,
                 "services.html",
-                services=db.list_services(c, start, end),
+                services=services,
                 totals=db.totals(c, start, end),
                 title=f"{MONTH_NAMES[month - 1]} {year}",
                 prev=f"/servicios?anio={prev_y}&mes={prev_m}",
                 next=f"/servicios?anio={next_y}&mes={next_m}",
+                weeks=weeks,
+                today=today(),
+                next_service=next_service,
+                weekday_names=["Lu", "Ma", "Mi", "Ju", "Vi", "Sá", "Do"],
             )
 
     @app.get("/")
     def home(request: Request):
         require_login(request)
         now = today()
-        return month_page(request, now.year, now.month)
+        return month_page(request, now.year, now.month, home=True)
 
     @app.get("/servicios")
     def services(request: Request, anio: int | None = None, mes: int | None = None):
@@ -370,13 +386,15 @@ def create_app(config: Config | None = None, senders: Senders | None = None) -> 
         return RedirectResponse(f"/servicios/{service_id}", status_code=303)
 
     @app.get("/servicios/{service_id}")
-    def service_detail(request: Request, service_id: int, aviso: str | None = None):
+    def service_detail(
+        request: Request, service_id: int, aviso: str | None = None, precio: str | None = None
+    ):
         require_login(request)
         with conn() as c:
             service = db.get_service(c, service_id)
         if service is None:
             return HTMLResponse("No existe ese servicio.", status_code=404)
-        return render(request, "service_detail.html", s=service, aviso=aviso)
+        return render(request, "service_detail.html", s=service, aviso=aviso, precio=precio)
 
     @app.post("/servicios/{service_id}/reintentar")
     async def retry_service(request: Request, service_id: int):
@@ -445,7 +463,35 @@ def create_app(config: Config | None = None, senders: Senders | None = None) -> 
             or new.scheduled_at != service["scheduled_at"]
             or new.deadline != service["deadline"]
         )
+        # A price change on a service the client was already invoiced for goes
+        # out as a credit-note style email with the new price.
+        price_aviso = None
+        if service["invoice_sent_at"] and new.price != service["price"]:
+            # The addresses as saved now, not the ones the service had before the edit.
+            emails = list(new.emails)
+            if not emails:
+                price_aviso = "precio_sin_correo"
+            else:
+                difference = Decimal(new.price) - Decimal(service["price"])
+                sign = "+" if difference >= 0 else "−"
+                try:
+                    senders.send_price_credit_email(
+                        config,
+                        emails,
+                        client_name=new.client_name,
+                        job=new.job,
+                        service_date=new.service_date.strftime("%d/%m/%Y"),
+                        invoice_number=service["invoice_number"] or "—",
+                        old_price=money(service["price"]),
+                        new_price=money(new.price),
+                        difference=f"{sign}{money(abs(difference))}",
+                    )
+                    price_aviso = "precio"
+                except Exception:
+                    price_aviso = "precio_error"
         suffix = "?aviso=calendario" if calendar_moved else "?aviso=editado"
+        if price_aviso:
+            suffix += f"&precio={price_aviso}"
         return RedirectResponse(f"/servicios/{service_id}{suffix}", status_code=303)
 
     @app.get("/servicios/{service_id}/borrar")

@@ -261,6 +261,17 @@ def list_services(conn: psycopg.Connection, start: date, end: date) -> list[dict
     )
 
 
+def upcoming_services(conn: psycopg.Connection, from_day: date, limit: int = 1) -> list[dict[str, Any]]:
+    """The next services from `from_day` on, soonest first (the home page's "próximo trabajo")."""
+    return _all(
+        conn,
+        _SERVICE_SELECT
+        + " WHERE s.deleted_at IS NULL AND s.service_date >= %s"
+        " ORDER BY s.service_date, s.id LIMIT %s",
+        (from_day, limit),
+    )
+
+
 def totals(conn: psycopg.Connection, start: date, end: date) -> dict[str, Any]:
     return _one(
         conn,

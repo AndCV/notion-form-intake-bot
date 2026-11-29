@@ -9,6 +9,14 @@
 <div class="notice">Cambios guardados. No se reenvió ningún correo.</div>
 {% endif %}
 
+{% if precio == "precio" %}
+<div class="notice">Se envió al cliente la nota de crédito con el precio nuevo.</div>
+{% elif precio == "precio_error" %}
+<div class="errors">No se pudo enviar al cliente la nota de crédito con el precio nuevo. Avisa al cliente a mano.</div>
+{% elif precio == "precio_sin_correo" %}
+<div class="notice">El servicio no tiene correo de cliente, así que no se envió la nota de crédito.</div>
+{% endif %}
+
 <div class="card">
   <dl>
     <dt>Fecha</dt><dd>{{ s.service_date | dmy }}</dd>
