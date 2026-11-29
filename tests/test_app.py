@@ -507,9 +507,11 @@ def test_month_page_lists_services_and_totals(client):
             collaborator_pay="5000")  # fmt: skip
 
     html = client.get("/servicios?anio=2026&mes=10").text
-
     assert "Cliente A" in html and "Cliente B" in html
-    assert "₡40.000" in html and "₡35.000" in html
+
+    # The money totals live on Resumen, not on the month page.
+    summary = client.get("/resumen?anio=2026").text
+    assert "₡40.000" in summary and "₡35.000" in summary
 
 
 # --- collaborator receipts (part 4) ---------------------------------------------------

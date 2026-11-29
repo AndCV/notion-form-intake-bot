@@ -24,7 +24,7 @@
 {% endmacro %}
 
 {% block content %}
-<h1>Pagos</h1>
+<div class="page-head"><h1>Pagos</h1></div>
 <p class="muted" style="margin-top:-8px">
   Se leen de tu Gmail: el estado de cuenta del Banco Nacional (cobros, una vez al mes) y los envíos de Wink (pagos a colaboradores).
   {% if last_sync %}Última revisión: {{ last_sync.finished_at | dmy }}.{% else %}Todavía no se ha revisado el correo.{% endif %}

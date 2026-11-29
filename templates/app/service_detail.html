@@ -1,7 +1,12 @@
 {% extends "base.html" %}
 {% block title %}{{ s.client_name }}{% endblock %}
 {% block content %}
-<h1>{{ s.client_name }} <span class="pill">{{ s.job }}</span></h1>
+
+<div class="page-head">
+  <h1 style="overflow-wrap:anywhere">{{ s.client_name }}</h1>
+  <a class="btn secondary small act" href="/servicios/{{ s.id }}/editar">Editar</a>
+</div>
+<p class="muted" style="margin:-8px 0 14px">{{ s.job }} · {{ s.service_date | dmy }}</p>
 
 {% if aviso == "calendario" %}
 <div class="notice">Cambiaste la fecha, la hora o el tipo: el evento del calendario <strong>no</strong> se actualiza solo. Muévelo a mano.</div>
@@ -17,22 +22,45 @@
 <div class="notice">El servicio no tiene correo de cliente, así que no se envió la nota de crédito.</div>
 {% endif %}
 
+<div class="card hero">
+  <div>
+    <div class="label">Precio</div>
+    <div class="hero-price">{{ s.price | money }}</div>
+  </div>
+  <div class="hero-side">
+    <div class="label">Ganancia</div>
+    <div class="hero-profit">{{ s.profit | money }}</div>
+  </div>
+</div>
+
+<h2>Trabajo</h2>
 <div class="card">
   <dl>
     <dt>Fecha</dt><dd>{{ s.service_date | dmy }}</dd>
     {% if s.kind == "clase" %}<dt>Clase</dt><dd>{{ s.scheduled_at | dmy }}</dd>
     {% elif s.kind == "trabajo" %}<dt>Entrega</dt><dd>{{ s.deadline | dmy }}</dd>{% endif %}
-    <dt>Correos</dt><dd>{{ s.emails | join(", ") if s.emails else "—" }}</dd>
-    <dt>Precio</dt><dd>{{ s.price | money }}</dd>
-    {% if s.collaborator_pay > 0 %}
-    <dt>Colaborador</dt><dd>{{ s.collaborator_name or "sin registrar" }} · {{ s.collaborator_pay | money }}</dd>
-    {% endif %}
-    <dt>Ganancia</dt><dd><strong>{{ s.profit | money }}</strong></dd>
-    {% if s.invoice_number %}<dt>Factura</dt><dd>N.º {{ s.invoice_number }}</dd>{% endif %}
-    {% if s.receipt_number %}<dt>Recibo</dt><dd>N.º {{ s.receipt_number }}</dd>{% endif %}
     {% if s.notes %}<dt>Detalle</dt><dd>{{ s.notes }}</dd>{% endif %}
   </dl>
 </div>
+
+<h2>Cliente</h2>
+<div class="card">
+  <dl>
+    <dt>Correos</dt><dd>{{ s.emails | join(", ") if s.emails else "—" }}</dd>
+    {% if s.invoice_number %}<dt>Factura</dt><dd>N.º {{ s.invoice_number }}</dd>{% endif %}
+  </dl>
+</div>
+
+{% if s.collaborator_pay > 0 %}
+<h2>Colaborador</h2>
+<div class="card">
+  <dl>
+    <dt>Nombre</dt><dd>{{ s.collaborator_name or "sin registrar" }}</dd>
+    <dt>Pago</dt><dd>{{ s.collaborator_pay | money }}</dd>
+    {% if s.receipt_number %}<dt>Recibo</dt><dd>N.º {{ s.receipt_number }}</dd>{% endif %}
+  </dl>
+</div>
+{% endif %}
 
 {% if s.source != "import" %}
 <h2>Pagos</h2>
@@ -49,6 +77,7 @@
   {% endfor %}
 </div>
 {% endif %}
+
 {% if s.source == "app" %}
 <h2>Envíos</h2>
 <div class="card">
@@ -72,9 +101,16 @@
 <p class="muted">{{ "Registrado desde el formulario de Notion: su confirmación y su factura ya se habían enviado." if s.source == "notion" else "Importado de la hoja de ganancias." }}</p>
 {% endif %}
 
-<div class="row" style="margin-top:14px">
-  <a class="btn secondary" href="/servicios/{{ s.id }}/editar" style="text-align:center">Editar</a>
-  <a class="btn secondary" href="/servicios/{{ s.id }}/borrar" style="text-align:center;color:var(--bad)">Borrar</a>
+<div class="row" style="margin-top:18px;align-items:center;justify-content:space-between">
+  <a class="btn secondary small" href="/servicios?anio={{ s.service_date.year }}&mes={{ s.service_date.month }}">&larr; Volver al mes</a>
+  <a class="btn secondary small" href="/servicios/{{ s.id }}/borrar" style="color:var(--bad)">Borrar</a>
 </div>
-<a class="btn secondary block" href="/servicios?anio={{ s.service_date.year }}&mes={{ s.service_date.month }}">Volver al mes</a>
+
+<style>
+  .hero { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; }
+  .hero .label { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--gray); }
+  .hero-price { font-size: 30px; font-weight: 700; color: var(--text); line-height: 1.1; }
+  .hero-side { text-align: right; }
+  .hero-profit { font-size: 20px; font-weight: 700; color: var(--ok); line-height: 1.2; }
+</style>
 {% endblock %}
