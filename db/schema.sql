@@ -209,11 +209,14 @@ BEGIN
     FROM pg_attrdef d
     JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum
     WHERE d.adrelid = 'services'::regclass AND a.attname = 'profit'
-  ) NOT LIKE '%financing%' THEN
+  ) NOT LIKE '%collaborator_id IS NOT NULL%' THEN
     ALTER TABLE services DROP COLUMN profit;
     ALTER TABLE services ADD COLUMN profit NUMERIC(12, 2) GENERATED ALWAYS AS (
       price - collaborator_pay
-      + CASE WHEN financing THEN ROUND(price * 0.15, 0) - ROUND(price * 0.08, 0) ELSE 0 END
+      + CASE WHEN financing THEN
+          ROUND(price * 0.15, 0)
+          - CASE WHEN collaborator_id IS NOT NULL THEN ROUND(price * 0.08, 0) ELSE 0 END
+        ELSE 0 END
     ) STORED;
   END IF;
 END $$;

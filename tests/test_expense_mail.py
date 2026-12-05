@@ -11,6 +11,7 @@ from lib.payment_mail import (
     parse_bn_statement_debits,
     parse_bn_voucher,
     parse_wink_bill_payment,
+    parse_wink_send,
     parse_wink_transaction,
 )
 
@@ -194,6 +195,7 @@ def test_bn_voucher_reads_merchant_amount_and_date():
     assert m.occurred_on == date(2026, 11, 4)
     assert m.source == "bn_voucher" and m.external_ref == "<bnvoucher1@x>"
     assert "630813361230" in m.description
+    assert "9117" in m.description
 
 
 BN_VOUCHER_USD = """Estimado señor(a): CUBILLO VILLALOBOS ANDRES DAVID
@@ -224,6 +226,30 @@ def test_bn_voucher_in_usd_is_tagged_as_foreign_currency():
     assert m.amount == Decimal("3.27")
     assert m.counterparty == "MERPAGO MARQUESITAS SOLIDARIDAD MEX"
     assert m.occurred_on == date(2026, 11, 11)
+
+
+BN_VOUCHER_SPANISH_MONTH = """STARBUCKS LA TRINIDAD ALAJUELA CRI
+Dic 4, 2026 - 09:22 a.m.
+MASTERCARD    ************6000
+NRO. AUT:    508017
+REF:    54715353
+TOTAL:    CRC 9900,00
+"""
+
+
+def test_bn_voucher_accepts_spanish_month_abbreviation():
+    """protects: a BN "Voucher Digital" whose date uses the Spanish abbreviation
+      ("Dic" for diciembre) is still read as a Movement, not silently dropped;
+    fails_when: the month regex only accepts the English abbreviations and
+      parse_bn_voucher returns None for a valid Spanish-month voucher."""
+    m = parse_bn_voucher(BN_VOUCHER_SPANISH_MONTH, "<bnvoucher4@x>")
+
+    assert m is not None
+    assert m.counterparty == "STARBUCKS LA TRINIDAD ALAJUELA CRI"
+    assert m.amount == Decimal("9900.00")
+    assert m.occurred_on == date(2026, 12, 4)
+    assert "54715353" in m.description
+    assert "6000" in m.description
 
 
 def test_bn_voucher_missing_fields_returns_none():
@@ -295,3 +321,24 @@ def test_apple_receipt_missing_fields_returns_none():
     fails_when: a required field (receipt date, item+amount) is missing but a Movement
       is built anyway."""
     assert parse_apple_receipt("Tu ID de Apple se usó para iniciar sesión.", "<apple2@x>") is None
+
+
+WINK_CARD_PAYMENT = """¡Pago de tarjeta de crédito exitoso!
+
+Hola Winker, te informamos que se ha efectuado exitosamente el pago de la tarjeta de crédito:
+
+Tarjeta de crédito: XXXX XXXX XXXX 4880
+Titular: Andres Cubillo Villalobos
+Tipo de pago: Pago de contado
+Monto: ₡50,888.29
+"""
+
+
+def test_wink_card_payment_is_not_an_expense():
+    """protects: Wink's "Pago de tarjeta de crédito" (paying the card's balance) isn't read
+      as a Movement, since the card's purchases are already counted one by one;
+    fails_when: a Wink parser builds a Movement from the balance-payment email, which
+      would count the same spend twice."""
+    assert parse_wink_bill_payment(WINK_CARD_PAYMENT, "<winkcardpay@x>") is None
+    assert parse_wink_transaction(WINK_CARD_PAYMENT, "<winkcardpay@x>") is None
+    assert parse_wink_send(WINK_CARD_PAYMENT, "<winkcardpay@x>") is None
