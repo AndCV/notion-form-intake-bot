@@ -1160,3 +1160,14 @@ def test_financed_service_sends_an_invoice_with_the_financing(client, fake):
 
     [(submission, _number)] = fake.invoices
     assert submission.financing is True
+
+
+def test_financed_service_without_a_collaborator_keeps_all_the_fee_as_profit(client, fake):
+    """protects: with no collaborator hired, the whole 15% financing fee is the business's profit;
+    fails_when: the collaborator's 8% is subtracted from profit although nobody is paid it;
+    no_claim: none beyond protects."""
+    _login(client)
+    sid = _service_id(_create(client, price="15000", financing="1"))
+
+    [row] = _rows("SELECT profit FROM services WHERE id = %s", (sid,))
+    assert row["profit"] == 17250

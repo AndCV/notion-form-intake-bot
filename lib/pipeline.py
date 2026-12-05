@@ -85,7 +85,7 @@ def send_receipt(config: Config, senders: Senders, service: dict[str, Any]) -> N
     description = " · ".join(f"{label}: {value}" for label, value in details[:3])
     if service["financing"]:
         # The receipt's row shows how the total is made up.
-        fee = collaborator_fee(service["price"], True)
+        fee = collaborator_fee(service["price"], True, True)
         description += (
             f" · Pago base: {config.invoice_currency_symbol}{int(service['collaborator_pay']):,}"
             f" · Financiamiento {int(FEE_COLLABORATOR * 100)}%: {config.invoice_currency_symbol}{int(fee):,}"
@@ -95,7 +95,14 @@ def send_receipt(config: Config, senders: Senders, service: dict[str, Any]) -> N
         config,
         service["collaborator_name"],
         description,
-        float(receipt_amount(service["price"], service["collaborator_pay"], service["financing"])),
+        float(
+            receipt_amount(
+                service["price"],
+                service["collaborator_pay"],
+                service["financing"],
+                service["collaborator_id"] is not None,
+            )
+        ),
         service["receipt_number"],
         issue_date,
     )
@@ -113,7 +120,12 @@ def send_receipt(config: Config, senders: Senders, service: dict[str, Any]) -> N
 
 def receipt_details(service: dict[str, Any], config: Config) -> list[tuple[str, str]]:
     symbol = config.invoice_currency_symbol
-    total = receipt_amount(service["price"], service["collaborator_pay"], service["financing"])
+    total = receipt_amount(
+        service["price"],
+        service["collaborator_pay"],
+        service["financing"],
+        service["collaborator_id"] is not None,
+    )
     amount = f"{symbol}{int(total):,}".replace(",", ".")
     if service["kind"] == "clase":
         local = service["scheduled_at"].astimezone(ZoneInfo(config.timezone))
@@ -129,7 +141,7 @@ def receipt_details(service: dict[str, Any], config: Config) -> list[tuple[str, 
                 ("Pago base", f"{symbol}{int(service['collaborator_pay']):,}".replace(",", ".")),
                 (
                     f"Financiamiento {int(FEE_COLLABORATOR * 100)}%",
-                    f"{symbol}{int(collaborator_fee(service['price'], service['financing'])):,}".replace(",", "."),
+                    f"{symbol}{int(collaborator_fee(service['price'], service['financing'], True)):,}".replace(",", "."),
                 ),
             ]
             if service["financing"]

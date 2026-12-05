@@ -23,19 +23,23 @@ def client_fee(price: Decimal, financing: bool) -> Decimal:
     return _whole(Decimal(price) * FEE_CLIENT) if financing else Decimal(0)
 
 
-def collaborator_fee(price: Decimal, financing: bool) -> Decimal:
-    return _whole(Decimal(price) * FEE_COLLABORATOR) if financing else Decimal(0)
+def collaborator_fee(price: Decimal, financing: bool, hired: bool) -> Decimal:
+    """The collaborator's share exists only when a collaborator was hired;
+    without one the whole client fee is the business's."""
+    return _whole(Decimal(price) * FEE_COLLABORATOR) if financing and hired else Decimal(0)
 
 
-def owner_fee(price: Decimal, financing: bool) -> Decimal:
+def owner_fee(price: Decimal, financing: bool, hired: bool) -> Decimal:
     """What's left of the client's fee after the collaborator's share."""
-    return client_fee(price, financing) - collaborator_fee(price, financing)
+    return client_fee(price, financing) - collaborator_fee(price, financing, hired)
 
 
 def client_total(price: Decimal, financing: bool) -> Decimal:
     return Decimal(price) + client_fee(price, financing)
 
 
-def receipt_amount(price: Decimal, collaborator_pay: Decimal, financing: bool) -> Decimal:
+def receipt_amount(
+    price: Decimal, collaborator_pay: Decimal, financing: bool, hired: bool
+) -> Decimal:
     """What the collaborator is paid: their base pay plus their financing share."""
-    return Decimal(collaborator_pay) + collaborator_fee(price, financing)
+    return Decimal(collaborator_pay) + collaborator_fee(price, financing, hired)

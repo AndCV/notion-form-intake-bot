@@ -350,9 +350,17 @@ def update_service(conn: psycopg.Connection, service_id: int, data: ServiceInput
         # The receipt is reissued when the amount the collaborator gets changes:
         # their pay, the price (their financing share is on it) or financing itself.
         old_amount = receipt_amount(
-            current["price"], current["collaborator_pay"], current["financing"]
+            current["price"],
+            current["collaborator_pay"],
+            current["financing"],
+            current["collaborator_id"] is not None,
         )
-        new_amount = receipt_amount(data.price, data.collaborator_pay, data.financing)
+        new_amount = receipt_amount(
+            data.price,
+            data.collaborator_pay,
+            data.financing,
+            data.collaborator_id is not None,
+        )
         reissue_receipt = bool(current["receipt_sent_at"] and old_amount != new_amount)
 
         receipt_number = current["receipt_number"]

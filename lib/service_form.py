@@ -41,7 +41,8 @@ class ServiceInput:
 
     @property
     def profit(self) -> Decimal:
-        return self.price - self.collaborator_pay + owner_fee(self.price, self.financing)
+        hired = self.collaborator_id is not None
+        return self.price - self.collaborator_pay + owner_fee(self.price, self.financing, hired)
 
 
 @dataclass
