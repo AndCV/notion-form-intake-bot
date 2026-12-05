@@ -148,6 +148,14 @@ _SERVICE_SELECT = """
 """
 
 
+def set_extra_due_on(conn: psycopg.Connection, service_id: int, due: date) -> None:
+    """The client chose to pay a price increase's extra later (lib/deferred.py)."""
+    conn.execute(
+        "UPDATE services SET extra_due_on = %s, updated_at = now() WHERE id = %s AND deleted_at IS NULL",
+        (due, service_id),
+    )
+
+
 def find_service_by_token(conn: psycopg.Connection, token: uuid.UUID) -> int | None:
     row = _one(conn, "SELECT id FROM services WHERE submission_token = %s", (token,))
     return row["id"] if row else None

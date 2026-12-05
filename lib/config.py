@@ -67,6 +67,14 @@ class Config:
         self.invoice_payment_method = os.environ.get("INVOICE_PAYMENT_METHOD", "Bank transfer")
         self.invoice_currency_symbol = os.environ.get("INVOICE_CURRENCY_SYMBOL", "$")
 
+        # Where the client pays an extra after a price increase (the price
+        # email in lib/email_client.py). Empty values leave that part out.
+        self.payment_sinpe_number = os.environ.get("PAYMENT_SINPE_NUMBER", "")
+        self.payment_account_owner = os.environ.get("PAYMENT_ACCOUNT_OWNER", "")
+        self.payment_bank_account = os.environ.get("PAYMENT_BANK_ACCOUNT", "")
+        # Public https origin of this app, used to build the "pay later" link.
+        self.public_app_url = os.environ.get("PUBLIC_APP_URL", "").rstrip("/")
+
         # Web app (app/main.py checks them at startup).
         self.database_url = os.environ.get("DATABASE_URL", "")
         # scrypt hash from scripts/hash_password.py, never the password itself.

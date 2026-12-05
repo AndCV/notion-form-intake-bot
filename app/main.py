@@ -11,9 +11,10 @@ from __future__ import annotations
 
 import calendar
 import secrets
+from html import escape
 import sys
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -33,7 +34,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-from lib import db, ledger, payments
+from lib import db, deferred, ledger, payments
 from lib.auth import verify_password
 from lib.config import Config, ConfigError, get_config
 from lib.pipeline import Senders, ServiceBusy, default_senders, process_service
@@ -62,6 +63,30 @@ def _month_range(year: int, month: int) -> tuple[date, date]:
     start = date(year, month, 1)
     end = date(year + 1, 1, 1) if month == 12 else date(year, month + 1, 1)
     return start, end
+
+
+def _defer_url(config: Config, service_id: int) -> str:
+    """Absolute link for the price email; empty when PUBLIC_APP_URL or
+    SESSION_SECRET isn't set, so the email just omits the link."""
+    if not config.public_app_url or not config.session_secret:
+        return ""
+    return config.public_app_url + deferred.defer_path(service_id, config.session_secret)
+
+
+def _defer_page(action: str | None, title: str, text: str, button: str | None = None) -> str:
+    form = (
+        f'<form method="post" action="{escape(action)}"><button type="submit">{escape(button)}</button></form>'
+        if action and button
+        else ""
+    )
+    return (
+        "<!DOCTYPE html><html lang='es'><head><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+        f"<title>{escape(title)}</title></head>"
+        "<body style='font-family:system-ui,sans-serif;max-width:480px;margin:48px auto;padding:0 16px;'>"
+        f"<h1 style='font-size:22px;'>{escape(title)}</h1><p>{escape(text)}</p>{form}"
+        "</body></html>"
+    )
 
 
 def create_app(config: Config | None = None, senders: Senders | None = None) -> FastAPI:
@@ -486,6 +511,12 @@ def create_app(config: Config | None = None, senders: Senders | None = None) -> 
                         old_price=money(service["price"]),
                         new_price=money(new.price),
                         difference=f"{sign}{money(abs(difference))}",
+                        # Only an increase has something to pay.
+                        extra_to_pay=money(difference) if difference > 0 else None,
+                        sinpe_number=config.payment_sinpe_number,
+                        account_owner=config.payment_account_owner,
+                        bank_account=config.payment_bank_account,
+                        defer_url=_defer_url(config, service_id) if difference > 0 else "",
                     )
                     price_aviso = "precio"
                 except Exception:
@@ -494,6 +525,34 @@ def create_app(config: Config | None = None, senders: Senders | None = None) -> 
         if price_aviso:
             suffix += f"&precio={price_aviso}"
         return RedirectResponse(f"/servicios/{service_id}{suffix}", status_code=303)
+
+    # Public on purpose: the client opens it from the price email. The token
+    # (lib/deferred.py) is what proves the link is ours.
+    @app.get("/pago-diferido/{service_id}/{token}")
+    def defer_payment_page(service_id: int, token: str):
+        if not deferred.is_valid(service_id, token, config.session_secret):
+            return HTMLResponse("Este enlace no es válido.", status_code=404)
+        return HTMLResponse(_defer_page(
+            f"/pago-diferido/{service_id}/{token}",
+            "Pagar el ajuste en uno o dos días",
+            "Confirma que pagarás el ajuste de precio uno o dos días después.",
+            button="Confirmar",
+        ))  # fmt: skip
+
+    @app.post("/pago-diferido/{service_id}/{token}")
+    def confirm_defer_payment(service_id: int, token: str):
+        if not deferred.is_valid(service_id, token, config.session_secret):
+            return HTMLResponse("Este enlace no es válido.", status_code=404)
+        due = datetime.now(tz).date() + timedelta(days=deferred.DEFERRAL_DAYS)
+        with conn() as c:
+            if db.get_service(c, service_id) is None:
+                return HTMLResponse("Este servicio ya no existe.", status_code=404)
+            db.set_extra_due_on(c, service_id, due)
+        return HTMLResponse(_defer_page(
+            None,
+            "Listo",
+            f"Anotado. Pagarás el ajuste a más tardar el {due.strftime('%d/%m/%Y')}.",
+        ))  # fmt: skip
 
     @app.get("/servicios/{service_id}/borrar")
     def delete_page(request: Request, service_id: int):
