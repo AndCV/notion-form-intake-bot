@@ -193,12 +193,21 @@ def parse_bn_statement_debits(text: str) -> tuple[str, list[Movement]]:
 # merchant capture the way an unanchored, whitespace-collapsed match would.
 _BN_VOUCHER_WHEN = re.compile(
     r"^(?P<merchant>[A-Z0-9ÁÉÍÓÚÑ.,'/&-]+(?: [A-Z0-9ÁÉÍÓÚÑ.,'/&-]+)*)$\n"
-    r"^(?P<month>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(?P<day>\d{1,2}),\s*(?P<year>\d{4})"
+    r"^(?P<month>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|Ene|Abr|Ago|Dic)\s+(?P<day>\d{1,2}),\s*(?P<year>\d{4})"
     r"\s*-\s*(?P<time>\d{1,2}:\d{2}\s*[ap]\.m\.)$",
     re.M,
 )
+# BN's voucher date can come out with Spanish abbreviations (Ene, Abr, Ago, Dic)
+# instead of the English ones the statement uses; map both to month numbers.
+_BN_VOUCHER_MONTHS = {
+    "Jan": 1, "Feb": 2, "Mar": 3, "Apr": 4, "May": 5, "Jun": 6,
+    "Jul": 7, "Aug": 8, "Sep": 9, "Oct": 10, "Nov": 11, "Dec": 12,
+    "Ene": 1, "Abr": 4, "Ago": 8, "Dic": 12,
+}
 _BN_VOUCHER_AUT = re.compile(r"NRO\.\s*AUT:?\s*(?P<auth>\d+)")
 _BN_VOUCHER_REF = re.compile(r"\bREF:?\s*(?P<ref>\d+)")
+# The card line is masked: "MASTERCARD    ************9117" -> last four digits.
+_BN_VOUCHER_CARD = re.compile(r"\*{4,}\s*(?P<last4>\d{4})\b")
 # BN cards also bill foreign purchases straight in USD (no conversion line) --
 # the currency sits right before the amount, same comma-decimal format as CRC.
 _BN_VOUCHER_TOTAL = re.compile(r"TOTAL:?\s*(?P<currency>CRC|USD)\s*(?P<amount>[\d.,]+)")
@@ -232,11 +241,17 @@ def parse_bn_voucher(text: str, message_id: str) -> Movement | None:
     when = _BN_VOUCHER_WHEN.search(norm)
     auth = _BN_VOUCHER_AUT.search(norm)
     total = _BN_VOUCHER_TOTAL.search(norm)
-    if not (when and auth and total) or when["month"] not in _BAC_MONTHS:
+    if not (when and auth and total) or when["month"] not in _BN_VOUCHER_MONTHS:
         return None
-    occurred = date(int(when["year"]), _BAC_MONTHS[when["month"]], int(when["day"]))
+    occurred = date(int(when["year"]), _BN_VOUCHER_MONTHS[when["month"]], int(when["day"]))
     ref = _BN_VOUCHER_REF.search(norm)
-    description = f"Compra con BN (REF {ref['ref']})" if ref else "Compra con BN"
+    card = _BN_VOUCHER_CARD.search(norm)
+    details = []
+    if card:
+        details.append(f"tarjeta terminada en {card['last4']}")
+    if ref:
+        details.append(f"REF {ref['ref']}")
+    description = "Compra con BN" + (f" ({', '.join(details)})" if details else "")
     return Movement(
         source="bn_voucher",
         occurred_on=occurred,
