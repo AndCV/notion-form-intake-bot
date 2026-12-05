@@ -77,7 +77,33 @@ def default_senders() -> Senders:
     )
 
 
-def _receipt_details(service: dict[str, Any], config: Config) -> list[tuple[str, str]]:
+def send_receipt(config: Config, senders: Senders, service: dict[str, Any]) -> None:
+    """Builds the collaborator's receipt PDF and emails it. Raises on failure.
+    Shared by the pipeline and the edit screen (a reissued receipt)."""
+    details = receipt_details(service, config)
+    description = " · ".join(f"{label}: {value}" for label, value in details[:3])
+    issue_date = datetime.now(ZoneInfo(config.timezone)).date()
+    pdf = senders.build_receipt_pdf(
+        config,
+        service["collaborator_name"],
+        description,
+        float(service["collaborator_pay"]),
+        service["receipt_number"],
+        issue_date,
+    )
+    refused = senders.send_receipt_email(
+        config,
+        service["collaborator_name"],
+        service["collaborator_email"],
+        details,
+        pdf,
+        service["receipt_number"],
+    )
+    if refused:
+        raise RuntimeError(f"Zoho rechazó {', '.join(refused)}")
+
+
+def receipt_details(service: dict[str, Any], config: Config) -> list[tuple[str, str]]:
     symbol = config.invoice_currency_symbol
     amount = f"{symbol}{int(service['collaborator_pay']):,}".replace(",", ".")
     if service["kind"] == "clase":
@@ -155,27 +181,7 @@ def process_service(
             and not service["receipt_sent_at"]
         ):
             try:
-                details = _receipt_details(service, config)
-                description = " · ".join(f"{label}: {value}" for label, value in details[:3])
-                issue_date = datetime.now(ZoneInfo(config.timezone)).date()
-                pdf = senders.build_receipt_pdf(
-                    config,
-                    service["collaborator_name"],
-                    description,
-                    float(service["collaborator_pay"]),
-                    service["receipt_number"],
-                    issue_date,
-                )
-                refused = senders.send_receipt_email(
-                    config,
-                    service["collaborator_name"],
-                    service["collaborator_email"],
-                    details,
-                    pdf,
-                    service["receipt_number"],
-                )
-                if refused:
-                    raise RuntimeError(f"Zoho rechazó {', '.join(refused)}")
+                send_receipt(config, senders, service)
                 db.mark_receipt_sent(
                     conn, service_id, service["collaborator_name"], service["collaborator_email"]
                 )
