@@ -262,6 +262,34 @@ def send_receipt_email(
     )
 
 
+def _payment_block_html(
+    extra_to_pay: str | None,
+    sinpe_number: str,
+    account_owner: str,
+    bank_account: str,
+    defer_url: str,
+) -> str:
+    """How to pay an increase: SINPE or transfer now, or the link to pay in
+    one or two days. Empty when the price went down or nothing is to pay."""
+    if not extra_to_pay:
+        return ""
+    lines = [f"<p>Para pagar el ajuste de <strong>{escape(extra_to_pay)}</strong> puedes:</p>", "<ul>"]
+    if sinpe_number:
+        lines.append(f"<li>SINPE Móvil al <strong>{escape(sinpe_number)}</strong></li>")
+    if bank_account:
+        lines.append(f"<li>Transferencia a la cuenta <strong>{escape(bank_account)}</strong></li>")
+    if account_owner:
+        lines.append(f"<li>A nombre de <strong>{escape(account_owner)}</strong></li>")
+    lines.append("</ul>")
+    if defer_url:
+        lines.append(
+            "<p>Si no puedes pagarlo hoy, puedes pagarlo uno o dos días después. "
+            f'<a href="{escape(defer_url)}" style="color:{_NAVY};font-weight:bold;">'
+            "Quiero pagarlo después</a>.</p>"
+        )
+    return "".join(lines)
+
+
 def send_price_credit_email(
     config: Config,
     to_emails: list[str],
@@ -273,11 +301,18 @@ def send_price_credit_email(
     old_price: str,
     new_price: str,
     difference: str,
+    extra_to_pay: str | None = None,
+    sinpe_number: str = "",
+    account_owner: str = "",
+    bank_account: str = "",
+    defer_url: str = "",
 ) -> dict[str, tuple[int, bytes]]:
     """Credit-note style notice that a billed service's price changed.
 
     All amounts are already formatted strings (the same currency format the
-    invoice uses), so this module stays free of money logic."""
+    invoice uses), so this module stays free of money logic. `extra_to_pay`
+    is set only for an increase; it adds how to pay it (SINPE or transfer)
+    and, when `defer_url` is set, a link to pay one or two days later."""
     rows = [
         ("Factura", invoice_number),
         ("Cliente", client_name),
@@ -301,6 +336,7 @@ def send_price_credit_email(
         f'<tr><td style="padding:10px 24px 0 0;color:{_NAVY};font-weight:bold;">Diferencia</td>'
         f'<td style="padding:10px 0 0 0;text-align:right;color:{_NAVY};font-weight:bold;">{escape(difference)}</td></tr>'
         "</table>"
+        f"{_payment_block_html(extra_to_pay, sinpe_number, account_owner, bank_account, defer_url)}"
         "<p>Si tienes alguna duda sobre este ajuste, responde a este correo.</p>"
         f"{_signature_html(config)}"
     )

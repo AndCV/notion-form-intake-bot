@@ -143,3 +143,62 @@ def test_receipt_email_goes_only_to_the_collaborator_with_pdf(mocker):
     assert "Hola Colaborador Uno" in body and "₡15.000" in body and "Cálculo" in body
     [pdf] = [p for p in message.walk() if p.get_filename() == "recibo-0000007.pdf"]
     assert pdf.get_payload(decode=True) == b"%PDF"
+
+
+def test_price_increase_note_shows_how_to_pay_and_the_pay_later_link(mocker):
+    """protects: a price increase tells the client how to pay the extra (SINPE or transfer) and links to pay one or two days later;
+    fails_when: the SINPE number, the account, the amount, or the link is missing;
+    no_claim: the HTML layout is not checked, only the content."""
+    from lib.email_client import send_price_credit_email
+
+    smtp_ssl, fake_smtp = _fake_smtp_ssl(mocker)
+
+    send_price_credit_email(
+        _config(),
+        ["cliente@example.com"],
+        client_name="Ana",
+        job="Cálculo",
+        service_date="10/10/2026",
+        invoice_number="0000042",
+        old_price="₡12.000",
+        new_price="₡15.000",
+        difference="+₡3.000",
+        extra_to_pay="₡3.000",
+        sinpe_number="8888-0000",
+        account_owner="Titular Prueba",
+        bank_account="CR00 0000 0000 0000 0000 00",
+        defer_url="https://example.com/pago-diferido/7/abc",
+    )
+
+    message = _assert_sent_via_zoho(smtp_ssl, fake_smtp, "cliente@example.com")
+    body = _decoded_html_body(message)
+    assert "₡3.000" in body and "8888-0000" in body and "CR00 0000 0000 0000 0000 00" in body
+    assert "Titular Prueba" in body
+    assert 'href="https://example.com/pago-diferido/7/abc"' in body
+
+
+def test_price_decrease_note_has_no_payment_section(mocker):
+    """protects: a lower price asks the client for nothing;
+    fails_when: payment details or a pay-later link appear in the note;
+    no_claim: the HTML layout is not checked, only the absence of payment content."""
+    from lib.email_client import send_price_credit_email
+
+    smtp_ssl, fake_smtp = _fake_smtp_ssl(mocker)
+
+    send_price_credit_email(
+        _config(),
+        ["cliente@example.com"],
+        client_name="Ana",
+        job="Cálculo",
+        service_date="10/10/2026",
+        invoice_number="0000042",
+        old_price="₡15.000",
+        new_price="₡12.000",
+        difference="−₡3.000",
+        sinpe_number="8888-0000",
+        defer_url="https://example.com/pago-diferido/7/abc",
+    )
+
+    message = _assert_sent_via_zoho(smtp_ssl, fake_smtp, "cliente@example.com")
+    body = _decoded_html_body(message)
+    assert "8888-0000" not in body and "pago-diferido" not in body and "Para pagar" not in body

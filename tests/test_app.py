@@ -18,7 +18,7 @@ import os
 import re
 import threading
 import uuid
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
@@ -123,6 +123,10 @@ def client(pg, fake):
         timezone="America/Costa_Rica",
         class_duration_minutes=60,
         invoice_currency_symbol="₡",
+        payment_sinpe_number="8888-0000",
+        payment_account_owner="Titular Prueba",
+        payment_bank_account="CR00 0000 0000 0000 0000 00",
+        public_app_url="https://testserver",
     )
     app = create_app(config, fake.senders())
     with TestClient(app, base_url="https://testserver") as c:
@@ -462,6 +466,77 @@ def test_unchanged_price_sends_no_credit_note(client, fake):
 
     assert "precio" not in response.headers["location"]
     assert fake.price_credits == []
+
+
+def test_price_increase_note_offers_sinpe_and_a_pay_later_link(client, fake):
+    """protects: a price increase tells the client how to pay the extra and links to pay it one or two days later;
+    fails_when: the note omits the SINPE details, the amount to pay, or the link;
+    no_claim: the email's HTML layout is not checked here."""
+    _login(client)
+    sid = _service_id(_create(client, price="12000"))
+    data = _service_fields(price="15000")
+    data |= {"csrf": _csrf(client, f"/servicios/{sid}/editar"), "emails": ["c@example.com"]}
+
+    client.post(f"/servicios/{sid}/editar", data=data, follow_redirects=False)
+
+    [note] = fake.price_credits
+    assert note["extra_to_pay"] == "₡3.000"
+    assert note["sinpe_number"] == "8888-0000"
+    assert note["defer_url"].startswith(f"https://testserver/pago-diferido/{sid}/")
+
+
+def test_price_decrease_note_offers_no_payment(client, fake):
+    """protects: a lower price is not billed again, so the note has no payment options;
+    fails_when: the note asks the client to pay or carries a pay-later link;
+    no_claim: none beyond protects."""
+    _login(client)
+    sid = _service_id(_create(client, price="15000"))
+    data = _service_fields(price="12000")
+    data |= {"csrf": _csrf(client, f"/servicios/{sid}/editar"), "emails": ["c@example.com"]}
+
+    client.post(f"/servicios/{sid}/editar", data=data, follow_redirects=False)
+
+    [note] = fake.price_credits
+    assert note["extra_to_pay"] is None and note["defer_url"] == ""
+
+
+def test_pay_later_link_sets_the_due_date_two_days_out(client, fake):
+    """protects: choosing "pagar después" records a due date two days after the click;
+    fails_when: no date is stored, or it is not two days out;
+    no_claim: the confirmation page's wording is not checked here."""
+    from datetime import timedelta
+    from zoneinfo import ZoneInfo
+
+    _login(client)
+    sid = _service_id(_create(client, price="12000"))
+    data = _service_fields(price="15000")
+    data |= {"csrf": _csrf(client, f"/servicios/{sid}/editar"), "emails": ["c@example.com"]}
+    client.post(f"/servicios/{sid}/editar", data=data, follow_redirects=False)
+    path = fake.price_credits[0]["defer_url"].replace("https://testserver", "")
+    client.cookies.clear()  # the link is opened from the inbox, not by a logged-in session
+
+    assert client.get(path).status_code == 200
+    response = client.post(path)
+
+    assert response.status_code == 200
+    expected = datetime.now(ZoneInfo("America/Costa_Rica")).date() + timedelta(days=2)
+    [row] = _rows("SELECT extra_due_on FROM services WHERE id = %s", (sid,))
+    assert row["extra_due_on"] == expected
+
+
+def test_pay_later_link_with_a_forged_token_changes_nothing(client, fake):
+    """protects: only the link from the email can set a due date;
+    fails_when: a made-up token is accepted or changes the service;
+    no_claim: none beyond protects."""
+    _login(client)
+    sid = _service_id(_create(client, price="12000"))
+    client.cookies.clear()
+
+    response = client.post(f"/pago-diferido/{sid}/{'0' * 64}")
+
+    assert response.status_code == 404
+    [row] = _rows("SELECT extra_due_on FROM services WHERE id = %s", (sid,))
+    assert row["extra_due_on"] is None
 
 
 def test_collaborator_cannot_change_after_receipt_was_sent(client, fake):

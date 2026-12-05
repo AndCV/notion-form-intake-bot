@@ -22,6 +22,10 @@
 <div class="notice">El servicio no tiene correo de cliente, así que no se envió la nota de crédito.</div>
 {% endif %}
 
+{% if s.extra_due_on %}
+<div class="notice">El cliente pidió pagar el ajuste de precio a más tardar el {{ s.extra_due_on | dmy }}.</div>
+{% endif %}
+
 <div class="card hero">
   <div>
     <div class="label">Precio</div>

@@ -111,6 +111,10 @@ END $$;
 -- Every service except the ones imported from the old workbook (already
 -- settled) is tracked.
 
+-- Set when the client asks, from the price-increase email, to pay the extra
+-- one or two days later (lib/deferred.py).
+ALTER TABLE services ADD COLUMN IF NOT EXISTS extra_due_on DATE;
+
 ALTER TABLE services ADD COLUMN IF NOT EXISTS client_paid_on DATE;
 ALTER TABLE services ADD COLUMN IF NOT EXISTS collaborator_paid_on DATE;
 
