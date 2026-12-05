@@ -22,6 +22,12 @@
 <div class="notice">El servicio no tiene correo de cliente, así que no se envió la nota de crédito.</div>
 {% endif %}
 
+{% if aviso == "factura_reenviada" %}
+<div class="notice">Se reenvió la factura al cliente.</div>
+{% elif aviso == "factura_error" %}
+<div class="errors">No se pudo reenviar la factura. Revisa que el servicio tenga correo de cliente.</div>
+{% endif %}
+
 {% if s.extra_due_on %}
 <div class="notice">El cliente pidió pagar el ajuste de precio a más tardar el {{ s.extra_due_on | dmy }}.</div>
 {% endif %}
@@ -95,6 +101,16 @@
   </ul>
   {% if s.last_error %}<pre class="err">{{ s.last_error }}</pre>{% endif %}
   {% if not (s.calendar_event_id and s.confirmation_sent_at and s.invoice_sent_at and (s.receipt_sent_at or not s.collaborator_id)) %}
+  {% if anuladas %}
+  <p class="muted">Facturas anuladas: {% for a in anuladas %}{{ a.invoice_number }} ({{ a.price | money }}){% if not loop.last %}, {% endif %}{% endfor %}</p>
+  {% endif %}
+  {% if s.invoice_sent_at and s.emails %}
+  <form method="post" action="/servicios/{{ s.id }}/reenviar-factura">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit">Reenviar factura</button>
+  </form>
+  {% endif %}
+
   <form method="post" action="/servicios/{{ s.id }}/reintentar">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <button class="btn" type="submit">Reintentar pendientes</button>

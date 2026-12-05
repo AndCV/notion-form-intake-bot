@@ -148,6 +148,41 @@ _SERVICE_SELECT = """
 """
 
 
+def reissue_invoice(
+    conn: psycopg.Connection, service_id: int, old_number: str, old_price: Any
+) -> str:
+    """A billed service's price changed: its invoice is cancelled and a new
+    one takes the next number. invoice_sent_at is cleared so the new invoice
+    counts as unsent until it really goes out. Returns the new number."""
+    with conn.transaction():
+        invoice = _one(
+            conn,
+            "UPDATE counters SET last_value = last_value + 1 WHERE name = 'invoice' RETURNING last_value",
+        )
+        if invoice is None:
+            raise InvoicingNotInitialized()
+        new_number = format_invoice_number(invoice["last_value"])
+        conn.execute(
+            "INSERT INTO cancelled_invoices (service_id, invoice_number, price) VALUES (%s, %s, %s)",
+            (service_id, old_number, old_price),
+        )
+        conn.execute(
+            "UPDATE services SET invoice_number = %s, invoice_sent_at = NULL, updated_at = now() "
+            "WHERE id = %s",
+            (new_number, service_id),
+        )
+    return new_number
+
+
+def list_cancelled_invoices(conn: psycopg.Connection, service_id: int) -> list[dict[str, Any]]:
+    return _all(
+        conn,
+        "SELECT invoice_number, price, cancelled_at FROM cancelled_invoices "
+        "WHERE service_id = %s ORDER BY cancelled_at",
+        (service_id,),
+    )
+
+
 def set_extra_due_on(conn: psycopg.Connection, service_id: int, due: date) -> None:
     """The client chose to pay a price increase's extra later (lib/deferred.py)."""
     conn.execute(

@@ -416,8 +416,9 @@ def test_partially_refused_recipients_are_recorded_but_step_counts_as_sent(clien
 
 
 def test_edit_never_resends_or_renumbers(client, fake):
-    """protects: criterion 11 -- editing only changes data;
-    fails_when: an email is sent or the invoice number changes;
+    """protects: criterion 11 -- editing changes data, and a price change on an invoiced service
+    reissues its invoice (the old number is cancelled, not reused);
+    fails_when: confirmation or invoice is resent, or the old number stays active;
     no_claim: none beyond protects."""
     _login(client)
     sid = _service_id(_create(client))
@@ -428,11 +429,14 @@ def test_edit_never_resends_or_renumbers(client, fake):
 
     assert "aviso=calendario" in response.headers["location"]
     [row] = _rows("SELECT * FROM services WHERE id = %s", (sid,))
-    assert (row["client_name"], row["price"], row["invoice_number"]) == ("Cliente B", 18000, "0000042")
+    assert (row["client_name"], row["price"]) == ("Cliente B", 18000)
+    assert row["invoice_number"] != "0000042"
+    assert [c["invoice_number"] for c in _rows("SELECT invoice_number FROM cancelled_invoices WHERE service_id = %s", (sid,))] == ["0000042"]
     assert [r["email"] for r in _rows("SELECT email FROM service_emails")] == ["c@example.com"]
-    # The price change is the one email an edit may send; confirmation and invoice never resend.
+    # Confirmation and the original invoice never resend; the price email carries the new invoice.
     assert len(fake.confirmations) == 1 and len(fake.invoices) == 1
     assert len(fake.price_credits) == 1 and fake.price_credits[0]["new_price"] == "₡18.000"
+    assert fake.price_credits[0]["replaces_invoice"] == "0000042"
     assert "precio=precio" in response.headers["location"]
 
 
@@ -995,3 +999,57 @@ def test_a_service_for_several_people_greets_and_bills_them_all(client, fake):
     client.post(f"/servicios/{sid}/editar", data=data, follow_redirects=False)
     [row] = _rows("SELECT client_name, client_names FROM services WHERE id = %s", (sid,))
     assert (row["client_name"], row["client_names"]) == ("Ana Mora", None)
+
+
+def test_price_change_cancels_the_invoice_and_sends_a_new_one_with_the_pdf(client, fake):
+    """protects: a price change on an invoiced service cancels the old invoice, issues a new number and sends it attached;
+    fails_when: the old number is reused, not recorded as cancelled, or the new invoice is not sent;
+    no_claim: the PDF's content is not checked, only that one is attached."""
+    _login(client)
+    sid = _service_id(_create(client, price="12000"))
+    data = _service_fields(price="15000")
+    data |= {"csrf": _csrf(client, f"/servicios/{sid}/editar"), "emails": ["c@example.com"]}
+
+    client.post(f"/servicios/{sid}/editar", data=data, follow_redirects=False)
+
+    [row] = _rows("SELECT invoice_number, invoice_sent_at FROM services WHERE id = %s", (sid,))
+    assert row["invoice_number"] != "0000042" and row["invoice_sent_at"] is not None
+    [cancelled] = _rows("SELECT invoice_number, price FROM cancelled_invoices WHERE service_id = %s", (sid,))
+    assert (cancelled["invoice_number"], cancelled["price"]) == ("0000042", 12000)
+    [note] = fake.price_credits
+    assert note["invoice_number"] == row["invoice_number"] and note["replaces_invoice"] == "0000042"
+    assert note["invoice_pdf"] == b"%PDF"
+
+
+def test_unchanged_price_keeps_the_invoice_number(client, fake):
+    """protects: saving without a price change does not reissue the invoice;
+    fails_when: the number changes or a cancelled invoice is recorded;
+    no_claim: none beyond protects."""
+    _login(client)
+    sid = _service_id(_create(client, price="12000"))
+    data = _service_fields(client_name="Otro nombre", price="12000")
+    data |= {"csrf": _csrf(client, f"/servicios/{sid}/editar"), "emails": ["c@example.com"]}
+
+    client.post(f"/servicios/{sid}/editar", data=data, follow_redirects=False)
+
+    [row] = _rows("SELECT invoice_number FROM services WHERE id = %s", (sid,))
+    assert row["invoice_number"] == "0000042"
+    assert _rows("SELECT * FROM cancelled_invoices WHERE service_id = %s", (sid,)) == []
+
+
+def test_resend_invoice_sends_the_current_invoice_again(client, fake):
+    """protects: the detail page can send the current invoice again without changing it;
+    fails_when: the invoice is not sent, or its number changes;
+    no_claim: the email's wording is not checked."""
+    _login(client)
+    sid = _service_id(_create(client, price="12000"))
+    before = len(fake.invoices)
+
+    response = client.post(
+        f"/servicios/{sid}/reenviar-factura",
+        data={"csrf": _csrf(client, f"/servicios/{sid}")},
+        follow_redirects=False,
+    )
+
+    assert "aviso=factura_reenviada" in response.headers["location"]
+    assert len(fake.invoices) == before + 1 and fake.invoices[-1][1] == "0000042"

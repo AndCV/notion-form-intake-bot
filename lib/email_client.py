@@ -306,15 +306,35 @@ def send_price_credit_email(
     account_owner: str = "",
     bank_account: str = "",
     defer_url: str = "",
+    replaces_invoice: str | None = None,
+    invoice_pdf: bytes | None = None,
 ) -> dict[str, tuple[int, bytes]]:
-    """Credit-note style notice that a billed service's price changed.
+    """Notice that a billed service's price changed.
 
     All amounts are already formatted strings (the same currency format the
     invoice uses), so this module stays free of money logic. `extra_to_pay`
     is set only for an increase; it adds how to pay it (SINPE or transfer)
-    and, when `defer_url` is set, a link to pay one or two days later."""
-    rows = [
-        ("Factura", invoice_number),
+    and, when `defer_url` is set, a link to pay one or two days later.
+
+    `replaces_invoice` is the cancelled invoice's number: the invoice being
+    sent (`invoice_number`, attached as `invoice_pdf`) takes its place."""
+    if replaces_invoice:
+        heading = "FACTURA CORREGIDA · AJUSTE DE PRECIO"
+        intro = (
+            "Te escribimos porque el precio de tu servicio cambió. Te enviamos la factura "
+            "corregida adjunta; reemplaza a la anterior, que queda anulada. Este es el detalle:"
+        )
+        rows = [
+            ("Factura anulada", replaces_invoice),
+            ("Factura nueva", invoice_number),
+        ]
+        subject = f"Factura corregida {invoice_number} · reemplaza la {replaces_invoice}"
+    else:
+        heading = "NOTA DE CRÉDITO · AJUSTE DE PRECIO"
+        intro = "Te escribimos para informarte que el precio de tu servicio cambió. Este es el detalle del ajuste:"
+        rows = [("Factura", invoice_number)]
+        subject = f"Nota de crédito · ajuste de precio, factura {invoice_number}"
+    rows += [
         ("Cliente", client_name),
         ("Trabajo", job),
         ("Fecha", service_date),
@@ -327,11 +347,10 @@ def send_price_credit_email(
         for label, value in rows
     )
     html = _wrap_email_html(
-        f'<p style="margin:0 0 4px 0;font-size:12px;letter-spacing:.08em;color:{_GRAY};">NOTA DE CRÉDITO · AJUSTE DE PRECIO</p>'
+        f'<p style="margin:0 0 4px 0;font-size:12px;letter-spacing:.08em;color:{_GRAY};">{escape(heading)}</p>'
         f'<p style="margin:0 0 16px 0;font-size:20px;font-weight:bold;color:{_NAVY};">Precio actualizado</p>'
         f"<p>Hola {escape(client_name)},</p>"
-        "<p>Te escribimos para informarte que el precio de tu servicio cambió. "
-        "Este es el detalle del ajuste:</p>"
+        f"<p>{escape(intro)}</p>"
         f'<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;max-width:460px;">{rows_html}'
         f'<tr><td style="padding:10px 24px 0 0;color:{_NAVY};font-weight:bold;">Diferencia</td>'
         f'<td style="padding:10px 0 0 0;text-align:right;color:{_NAVY};font-weight:bold;">{escape(difference)}</td></tr>'
@@ -344,7 +363,8 @@ def send_price_credit_email(
         config,
         OutgoingEmail(
             to_emails,
-            f"Nota de crédito · ajuste de precio, factura {invoice_number}",
+            subject,
             html,
+            [(f"factura-{invoice_number}.pdf", invoice_pdf, "application/pdf")] if invoice_pdf else [],
         ),
     )

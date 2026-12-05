@@ -38,6 +38,7 @@ from lib import db, deferred, ledger, payments
 from lib.auth import verify_password
 from lib.config import Config, ConfigError, get_config
 from lib.pipeline import Senders, ServiceBusy, default_senders, process_service
+from lib.schemas import submission_from_service
 from lib.service_form import MAX_EMAILS, MAX_NAMES, parse_collaborator_form, parse_service_form
 
 _TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates" / "app"
@@ -420,7 +421,32 @@ def create_app(config: Config | None = None, senders: Senders | None = None) -> 
             service = db.get_service(c, service_id)
         if service is None:
             return HTMLResponse("No existe ese servicio.", status_code=404)
-        return render(request, "service_detail.html", s=service, aviso=aviso, precio=precio)
+        with conn() as c:
+            anuladas = db.list_cancelled_invoices(c, service_id)
+        return render(
+            request, "service_detail.html", s=service, aviso=aviso, precio=precio, anuladas=anuladas
+        )
+
+    @app.post("/servicios/{service_id}/reenviar-factura")
+    async def resend_invoice(request: Request, service_id: int):
+        require_login(request)
+        if await checked_form(request) is None:
+            return forbidden()
+        with conn() as c:
+            service = db.get_service(c, service_id)
+        if service is None or not service["invoice_number"] or not service["emails"]:
+            return RedirectResponse(f"/servicios/{service_id}?aviso=factura_error", status_code=303)
+        try:
+            submission = submission_from_service(service, config.timezone)
+            issued = (service["invoice_sent_at"] or datetime.now(tz)).astimezone(tz).date()
+            pdf = senders.build_invoice_pdf(config, submission, service["invoice_number"], issued)
+            refused = senders.send_invoice_email(config, submission, pdf, service["invoice_number"])
+            if refused:
+                raise RuntimeError(f"Zoho rechazó {', '.join(sorted(refused))}")
+            outcome = "factura_reenviada"
+        except Exception:
+            outcome = "factura_error"
+        return RedirectResponse(f"/servicios/{service_id}?aviso={outcome}", status_code=303)
 
     @app.post("/servicios/{service_id}/reintentar")
     async def retry_service(request: Request, service_id: int):
@@ -470,9 +496,14 @@ def create_app(config: Config | None = None, senders: Senders | None = None) -> 
             )
             result = parse_service_form(fields, emails, config.timezone, allowed, names)
             errors = result.errors
+            reissued = None
             if not errors:
                 try:
                     db.update_service(c, service_id, result.value)
+                    if service["invoice_sent_at"] and result.value.price != service["price"]:
+                        reissued = db.reissue_invoice(
+                            c, service_id, service["invoice_number"], service["price"]
+                        )
                 except db.ReceiptLocked:
                     errors = [
                         "El recibo del colaborador ya se envió: no se puede cambiar "
@@ -489,10 +520,10 @@ def create_app(config: Config | None = None, senders: Senders | None = None) -> 
             or new.scheduled_at != service["scheduled_at"]
             or new.deadline != service["deadline"]
         )
-        # A price change on a service the client was already invoiced for goes
-        # out as a credit-note style email with the new price.
+        # A price change on an invoiced service cancels its invoice and sends the
+        # new one, attached to the price email (see db.reissue_invoice).
         price_aviso = None
-        if service["invoice_sent_at"] and new.price != service["price"]:
+        if reissued:
             # The addresses as saved now, not the ones the service had before the edit.
             emails = list(new.emails)
             if not emails:
@@ -501,13 +532,23 @@ def create_app(config: Config | None = None, senders: Senders | None = None) -> 
                 difference = Decimal(new.price) - Decimal(service["price"])
                 sign = "+" if difference >= 0 else "−"
                 try:
+                    with conn() as c:
+                        fresh = db.get_service(c, service_id)
+                    invoice_pdf = senders.build_invoice_pdf(
+                        config,
+                        submission_from_service(fresh, config.timezone),
+                        reissued,
+                        datetime.now(tz).date(),
+                    )
                     senders.send_price_credit_email(
                         config,
                         emails,
                         client_name=new.client_name,
                         job=new.job,
                         service_date=new.service_date.strftime("%d/%m/%Y"),
-                        invoice_number=service["invoice_number"] or "—",
+                        invoice_number=reissued,
+                        replaces_invoice=service["invoice_number"],
+                        invoice_pdf=invoice_pdf,
                         old_price=money(service["price"]),
                         new_price=money(new.price),
                         difference=f"{sign}{money(abs(difference))}",
@@ -518,6 +559,8 @@ def create_app(config: Config | None = None, senders: Senders | None = None) -> 
                         bank_account=config.payment_bank_account,
                         defer_url=_defer_url(config, service_id) if difference > 0 else "",
                     )
+                    with conn() as c:
+                        db.mark_step(c, service_id, "invoice_sent_at", datetime.now(tz))
                     price_aviso = "precio"
                 except Exception:
                     price_aviso = "precio_error"

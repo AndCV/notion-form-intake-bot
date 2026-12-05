@@ -111,6 +111,16 @@ END $$;
 -- Every service except the ones imported from the old workbook (already
 -- settled) is tracked.
 
+-- Invoices replaced after a price change (lib/db.py reissue_invoice). The
+-- number stays taken: gapless numbering never reuses it.
+CREATE TABLE IF NOT EXISTS cancelled_invoices (
+  id             SERIAL PRIMARY KEY,
+  service_id     INT NOT NULL REFERENCES services (id) ON DELETE CASCADE,
+  invoice_number TEXT NOT NULL UNIQUE,
+  price          NUMERIC(12, 2) NOT NULL,
+  cancelled_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- Set when the client asks, from the price-increase email, to pay the extra
 -- one or two days later (lib/deferred.py).
 ALTER TABLE services ADD COLUMN IF NOT EXISTS extra_due_on DATE;
