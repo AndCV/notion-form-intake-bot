@@ -544,14 +544,14 @@ def test_pay_later_link_with_a_forged_token_changes_nothing(client, fake):
 
 
 def test_collaborator_cannot_change_after_receipt_was_sent(client, fake):
-    """protects: edge rule 6 -- a sent receipt's collaborator and amount are frozen;
+    """protects: edge rule 6 -- a sent receipt's collaborator is frozen;
     fails_when: the edit is saved;
-    no_claim: none beyond protects."""
+    no_claim: the pay is covered by the reissue test below."""
     _login(client)
     hired = dict(hire="1", collaborator_id="1", collaborator_pay="5000")
     sid = _service_id(_create(client, **hired))
     assert len(fake.receipts) == 1
-    data = _service_fields(**(hired | {"collaborator_pay": "6000"}))
+    data = _service_fields(**(hired | {"hire": "", "collaborator_id": "", "collaborator_pay": ""}))
     data |= {"csrf": _csrf(client, f"/servicios/{sid}/editar"), "emails": ["a@example.com"]}
 
     response = client.post(f"/servicios/{sid}/editar", data=data)
@@ -1053,3 +1053,48 @@ def test_resend_invoice_sends_the_current_invoice_again(client, fake):
 
     assert "aviso=factura_reenviada" in response.headers["location"]
     assert len(fake.invoices) == before + 1 and fake.invoices[-1][1] == "0000042"
+
+
+def test_price_change_is_allowed_after_receipt_was_sent_when_collaborator_and_pay_stay(client, fake):
+    """protects: after a receipt went out, the price can still change (the invoice is reissued)
+    while the collaborator and their pay stay the same;
+    fails_when: the edit is refused with the receipt message;
+    no_claim: the receipt itself is not resent."""
+    _login(client)
+    hired = dict(hire="1", collaborator_id="1", collaborator_pay="5000")
+    sid = _service_id(_create(client, **hired))
+    data = _service_fields(**(hired | {"price": "18000"}))
+    data |= {"csrf": _csrf(client, f"/servicios/{sid}/editar"), "emails": ["a@example.com"]}
+
+    response = client.post(f"/servicios/{sid}/editar", data=data, follow_redirects=False)
+
+    assert response.status_code == 303, response.text[:300]
+    [row] = _rows("SELECT price, collaborator_pay FROM services WHERE id = %s", (sid,))
+    assert (row["price"], row["collaborator_pay"]) == (18000, 5000)
+    assert len(fake.receipts) == 1
+
+
+def test_changing_price_and_pay_reissues_invoice_and_receipt_and_emails_both(client, fake):
+    """protects: after a receipt went out, a price and pay change cancels both documents, issues new numbers,
+    and emails the client the new invoice and the collaborator the new receipt;
+    fails_when: an old number stays active, the new receipt is not sent, or the pay is not saved;
+    no_claim: the PDFs' content is not checked, only that they are sent."""
+    _login(client)
+    hired = dict(hire="1", collaborator_id="1", collaborator_pay="5000")
+    sid = _service_id(_create(client, price="15000", **hired))
+    assert len(fake.receipts) == 1 and fake.receipts[0]["number"] == "0000001"
+    data = _service_fields(**(hired | {"price": "18000", "collaborator_pay": "6000"}))
+    data |= {"csrf": _csrf(client, f"/servicios/{sid}/editar"), "emails": ["a@example.com"]}
+
+    response = client.post(f"/servicios/{sid}/editar", data=data, follow_redirects=False)
+
+    assert response.status_code == 303, response.text[:300]
+    assert "recibo=recibo" in response.headers["location"]
+    [row] = _rows("SELECT price, collaborator_pay, receipt_number, receipt_sent_at FROM services WHERE id = %s", (sid,))
+    assert (row["price"], row["collaborator_pay"]) == (18000, 6000)
+    assert row["receipt_number"] == "0000002" and row["receipt_sent_at"] is not None
+    [old] = _rows("SELECT receipt_number, collaborator_pay FROM cancelled_receipts WHERE service_id = %s", (sid,))
+    assert (old["receipt_number"], old["collaborator_pay"]) == ("0000001", 5000)
+    assert len(fake.receipts) == 2 and fake.receipts[-1]["number"] == "0000002"
+    assert fake.receipts[-1]["details"][-1] == ("Monto", "₡6.000")
+    assert fake.price_credits[-1]["replaces_invoice"] == "0000042"

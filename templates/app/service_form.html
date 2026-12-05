@@ -7,7 +7,7 @@
 <div class="errors" style="margin-bottom:14px"><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>
 {% endif %}
 {% if service %}
-<div class="notice">Editar solo cambia los datos guardados: no se reenvía ningún correo.</div>
+<div class="notice">Editar cambia los datos guardados. Si cambias el precio de una factura ya enviada, se anula y se envía una nueva al cliente; de lo contrario no se reenvía ningún correo.</div>
 {% endif %}
 
 <form method="post" action="{{ action }}" class="card" id="service-form">

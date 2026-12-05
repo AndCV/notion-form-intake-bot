@@ -121,6 +121,15 @@ CREATE TABLE IF NOT EXISTS cancelled_invoices (
   cancelled_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Receipts replaced after the collaborator's pay changed (lib/db.py update_service).
+CREATE TABLE IF NOT EXISTS cancelled_receipts (
+  id                SERIAL PRIMARY KEY,
+  service_id        INT NOT NULL REFERENCES services (id) ON DELETE CASCADE,
+  receipt_number    TEXT NOT NULL UNIQUE,
+  collaborator_pay  NUMERIC(12, 2) NOT NULL,
+  cancelled_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- Set when the client asks, from the price-increase email, to pay the extra
 -- one or two days later (lib/deferred.py).
 ALTER TABLE services ADD COLUMN IF NOT EXISTS extra_due_on DATE;

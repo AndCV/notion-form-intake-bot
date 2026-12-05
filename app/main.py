@@ -37,7 +37,7 @@ load_dotenv()
 from lib import db, deferred, ledger, payments
 from lib.auth import verify_password
 from lib.config import Config, ConfigError, get_config
-from lib.pipeline import Senders, ServiceBusy, default_senders, process_service
+from lib.pipeline import Senders, ServiceBusy, default_senders, process_service, send_receipt
 from lib.schemas import submission_from_service
 from lib.service_form import MAX_EMAILS, MAX_NAMES, parse_collaborator_form, parse_service_form
 
@@ -414,7 +414,11 @@ def create_app(config: Config | None = None, senders: Senders | None = None) -> 
 
     @app.get("/servicios/{service_id}")
     def service_detail(
-        request: Request, service_id: int, aviso: str | None = None, precio: str | None = None
+        request: Request,
+        service_id: int,
+        aviso: str | None = None,
+        precio: str | None = None,
+        recibo: str | None = None,
     ):
         require_login(request)
         with conn() as c:
@@ -423,8 +427,16 @@ def create_app(config: Config | None = None, senders: Senders | None = None) -> 
             return HTMLResponse("No existe ese servicio.", status_code=404)
         with conn() as c:
             anuladas = db.list_cancelled_invoices(c, service_id)
+            recibos_anulados = db.list_cancelled_receipts(c, service_id)
         return render(
-            request, "service_detail.html", s=service, aviso=aviso, precio=precio, anuladas=anuladas
+            request,
+            "service_detail.html",
+            s=service,
+            aviso=aviso,
+            precio=precio,
+            recibo=recibo,
+            anuladas=anuladas,
+            recibos_anulados=recibos_anulados,
         )
 
     @app.post("/servicios/{service_id}/reenviar-factura")
@@ -497,9 +509,10 @@ def create_app(config: Config | None = None, senders: Senders | None = None) -> 
             result = parse_service_form(fields, emails, config.timezone, allowed, names)
             errors = result.errors
             reissued = None
+            reissued_receipt = None
             if not errors:
                 try:
-                    db.update_service(c, service_id, result.value)
+                    reissued_receipt = db.update_service(c, service_id, result.value)
                     if service["invoice_sent_at"] and result.value.price != service["price"]:
                         reissued = db.reissue_invoice(
                             c, service_id, service["invoice_number"], service["price"]
@@ -507,7 +520,7 @@ def create_app(config: Config | None = None, senders: Senders | None = None) -> 
                 except db.ReceiptLocked:
                     errors = [
                         "El recibo del colaborador ya se envió: no se puede cambiar "
-                        "el colaborador ni su pago."
+                        "el colaborador."
                     ]
             if errors:
                 return form_page(
@@ -564,7 +577,23 @@ def create_app(config: Config | None = None, senders: Senders | None = None) -> 
                     price_aviso = "precio"
                 except Exception:
                     price_aviso = "precio_error"
+        # A reissued receipt (the collaborator's pay changed) goes to the collaborator again.
+        receipt_aviso = None
+        if reissued_receipt:
+            with conn() as c:
+                fresh = db.get_service(c, service_id)
+            try:
+                send_receipt(config, senders, fresh)
+                with conn() as c:
+                    db.mark_receipt_sent(
+                        c, service_id, fresh["collaborator_name"], fresh["collaborator_email"]
+                    )
+                receipt_aviso = "recibo"
+            except Exception:
+                receipt_aviso = "recibo_error"
         suffix = "?aviso=calendario" if calendar_moved else "?aviso=editado"
+        if receipt_aviso:
+            suffix += f"&recibo={receipt_aviso}"
         if price_aviso:
             suffix += f"&precio={price_aviso}"
         return RedirectResponse(f"/servicios/{service_id}{suffix}", status_code=303)

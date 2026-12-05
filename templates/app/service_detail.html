@@ -28,6 +28,12 @@
 <div class="errors">No se pudo reenviar la factura. Revisa que el servicio tenga correo de cliente.</div>
 {% endif %}
 
+{% if recibo == "recibo" %}
+<div class="notice">Se envió al colaborador el recibo con el pago nuevo.</div>
+{% elif recibo == "recibo_error" %}
+<div class="errors">No se pudo enviar al colaborador el recibo nuevo. Usa "Reintentar" o avísale a mano.</div>
+{% endif %}
+
 {% if s.extra_due_on %}
 <div class="notice">El cliente pidió pagar el ajuste de precio a más tardar el {{ s.extra_due_on | dmy }}.</div>
 {% endif %}
@@ -103,6 +109,9 @@
   {% if not (s.calendar_event_id and s.confirmation_sent_at and s.invoice_sent_at and (s.receipt_sent_at or not s.collaborator_id)) %}
   {% if anuladas %}
   <p class="muted">Facturas anuladas: {% for a in anuladas %}{{ a.invoice_number }} ({{ a.price | money }}){% if not loop.last %}, {% endif %}{% endfor %}</p>
+  {% endif %}
+  {% if recibos_anulados %}
+  <p class="muted">Recibos anulados: {% for r in recibos_anulados %}{{ r.receipt_number }} ({{ r.collaborator_pay | money }}){% if not loop.last %}, {% endif %}{% endfor %}</p>
   {% endif %}
   {% if s.invoice_sent_at and s.emails %}
   <form method="post" action="/servicios/{{ s.id }}/reenviar-factura">

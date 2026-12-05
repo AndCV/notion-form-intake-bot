@@ -330,8 +330,10 @@ def totals(conn: psycopg.Connection, start: date, end: date) -> dict[str, Any]:
     )
 
 
-def update_service(conn: psycopg.Connection, service_id: int, data: ServiceInput) -> None:
-    """Edits data only: never resends anything nor touches issued numbers."""
+def update_service(conn: psycopg.Connection, service_id: int, data: ServiceInput) -> str | None:
+    """Edits data only; never resends anything. Returns the new receipt number
+    when a sent receipt was reissued (the collaborator's pay changed), else None.
+    The collaborator itself can't change once the receipt went out."""
     with conn.transaction():
         current = _one(
             conn,
@@ -341,19 +343,24 @@ def update_service(conn: psycopg.Connection, service_id: int, data: ServiceInput
         )
         if current is None:
             raise LookupError(service_id)
-        collaborator_changed = (
-            current["collaborator_id"] != data.collaborator_id
-            or current["collaborator_pay"] != data.collaborator_pay
-        )
-        if current["receipt_sent_at"] and collaborator_changed:
+        if current["receipt_sent_at"] and current["collaborator_id"] != data.collaborator_id:
             raise ReceiptLocked()
+        reissue_receipt = bool(
+            current["receipt_sent_at"] and current["collaborator_pay"] != data.collaborator_pay
+        )
 
         receipt_number = current["receipt_number"]
-        if data.collaborator_id is not None and receipt_number is None:
+        if data.collaborator_id is not None and (receipt_number is None or reissue_receipt):
             receipt = _one(
                 conn,
                 "UPDATE counters SET last_value = last_value + 1 WHERE name = 'receipt' RETURNING last_value",
             )
+            if reissue_receipt:
+                conn.execute(
+                    "INSERT INTO cancelled_receipts (service_id, receipt_number, collaborator_pay) "
+                    "VALUES (%s, %s, %s)",
+                    (service_id, receipt_number, current["collaborator_pay"]),
+                )
             receipt_number = format_invoice_number(receipt["last_value"])
 
         conn.execute(
@@ -382,6 +389,22 @@ def update_service(conn: psycopg.Connection, service_id: int, data: ServiceInput
         )
         _replace_emails(conn, service_id, data.emails)
         remember_contact(conn, data.client_name, data.emails)
+        if reissue_receipt:
+            # The new receipt is unsent until it really goes out (lib/pipeline.py).
+            conn.execute(
+                "UPDATE services SET receipt_sent_at = NULL WHERE id = %s", (service_id,)
+            )
+            return receipt_number
+        return None
+
+
+def list_cancelled_receipts(conn: psycopg.Connection, service_id: int) -> list[dict[str, Any]]:
+    return _all(
+        conn,
+        "SELECT receipt_number, collaborator_pay, cancelled_at FROM cancelled_receipts "
+        "WHERE service_id = %s ORDER BY cancelled_at",
+        (service_id,),
+    )
 
 
 def soft_delete_service(conn: psycopg.Connection, service_id: int) -> None:
