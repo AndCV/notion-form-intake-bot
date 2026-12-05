@@ -9,12 +9,14 @@ taken by the caller (lib/db.create_service) and passed in already formatted.
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader
 from weasyprint import HTML
 
 from .config import Config
+from .financing import FEE_CLIENT, client_fee, client_total
 from .schemas import Submission
 
 _TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
@@ -32,9 +34,9 @@ def format_currency(value: float, symbol: str) -> str:
 def render_invoice_html(
     config: Config, submission: Submission, invoice_number: str, issue_date: date
 ) -> str:
-    price = submission.price or 0
-    formatted_price = format_currency(price, config.invoice_currency_symbol)
-
+    price = Decimal(str(submission.price or 0))
+    symbol = config.invoice_currency_symbol
+    fee = client_fee(price, submission.financing)
     template = _env.get_template("invoice.html")
     return template.render(
         issuer_name=config.invoice_issuer_name,
@@ -42,8 +44,11 @@ def render_invoice_html(
         issue_date=issue_date.strftime("%d / %m / %Y"),
         client_name=submission.name,
         item_description=submission.detail or "",
-        item_price=formatted_price,
-        item_total=formatted_price,
+        item_price=format_currency(price, symbol),
+        item_total=format_currency(price, symbol),
+        grand_total=format_currency(client_total(price, submission.financing), symbol),
+        financing_fee=format_currency(fee, symbol) if fee else None,
+        financing_rate=int(FEE_CLIENT * 100),
         payment_method=config.invoice_payment_method,
         phone=config.invoice_phone,
         email=config.invoice_email,

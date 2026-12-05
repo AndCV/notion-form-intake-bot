@@ -16,6 +16,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 from .ledger import client_key
+from .financing import receipt_amount
 from .service_form import ServiceInput
 
 # Columns the processing steps may stamp; anything else is refused so a
@@ -220,8 +221,8 @@ def create_service(conn: psycopg.Connection, data: ServiceInput, token: uuid.UUI
             INSERT INTO services (service_date, client_name, client_names, job, kind,
                                   scheduled_at, deadline, price, collaborator_id,
                                   collaborator_pay, notes, invoice_number, receipt_number,
-                                  submission_token, source)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'app')
+                                  submission_token, financing, source)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'app')
             RETURNING id
             """,
             (
@@ -239,6 +240,7 @@ def create_service(conn: psycopg.Connection, data: ServiceInput, token: uuid.UUI
                 format_invoice_number(invoice["last_value"]),
                 receipt_number,
                 token,
+                data.financing,
             ),
         )
         _replace_emails(conn, row["id"], data.emails)
@@ -337,7 +339,7 @@ def update_service(conn: psycopg.Connection, service_id: int, data: ServiceInput
     with conn.transaction():
         current = _one(
             conn,
-            "SELECT collaborator_id, collaborator_pay, receipt_sent_at, receipt_number "
+            "SELECT collaborator_id, collaborator_pay, price, financing, receipt_sent_at, receipt_number "
             "FROM services WHERE id = %s AND deleted_at IS NULL FOR UPDATE",
             (service_id,),
         )
@@ -345,9 +347,13 @@ def update_service(conn: psycopg.Connection, service_id: int, data: ServiceInput
             raise LookupError(service_id)
         if current["receipt_sent_at"] and current["collaborator_id"] != data.collaborator_id:
             raise ReceiptLocked()
-        reissue_receipt = bool(
-            current["receipt_sent_at"] and current["collaborator_pay"] != data.collaborator_pay
+        # The receipt is reissued when the amount the collaborator gets changes:
+        # their pay, the price (their financing share is on it) or financing itself.
+        old_amount = receipt_amount(
+            current["price"], current["collaborator_pay"], current["financing"]
         )
+        new_amount = receipt_amount(data.price, data.collaborator_pay, data.financing)
+        reissue_receipt = bool(current["receipt_sent_at"] and old_amount != new_amount)
 
         receipt_number = current["receipt_number"]
         if data.collaborator_id is not None and (receipt_number is None or reissue_receipt):
@@ -368,7 +374,8 @@ def update_service(conn: psycopg.Connection, service_id: int, data: ServiceInput
             UPDATE services SET service_date = %s, client_name = %s, client_names = %s,
                    job = %s, kind = %s,
                    scheduled_at = %s, deadline = %s, price = %s, collaborator_id = %s,
-                   collaborator_pay = %s, notes = %s, receipt_number = %s, updated_at = now()
+                   collaborator_pay = %s, notes = %s, receipt_number = %s, financing = %s,
+                   updated_at = now()
             WHERE id = %s
             """,
             (
@@ -384,6 +391,7 @@ def update_service(conn: psycopg.Connection, service_id: int, data: ServiceInput
                 data.collaborator_pay,
                 data.notes,
                 receipt_number,
+                data.financing,
                 service_id,
             ),
         )

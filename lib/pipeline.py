@@ -22,6 +22,7 @@ import psycopg
 
 from . import db
 from .config import Config
+from .financing import FEE_COLLABORATOR, collaborator_fee, receipt_amount
 from .schemas import Submission, submission_from_service
 
 
@@ -82,12 +83,19 @@ def send_receipt(config: Config, senders: Senders, service: dict[str, Any]) -> N
     Shared by the pipeline and the edit screen (a reissued receipt)."""
     details = receipt_details(service, config)
     description = " · ".join(f"{label}: {value}" for label, value in details[:3])
+    if service["financing"]:
+        # The receipt's row shows how the total is made up.
+        fee = collaborator_fee(service["price"], True)
+        description += (
+            f" · Pago base: {config.invoice_currency_symbol}{int(service['collaborator_pay']):,}"
+            f" · Financiamiento {int(FEE_COLLABORATOR * 100)}%: {config.invoice_currency_symbol}{int(fee):,}"
+        ).replace(",", ".")
     issue_date = datetime.now(ZoneInfo(config.timezone)).date()
     pdf = senders.build_receipt_pdf(
         config,
         service["collaborator_name"],
         description,
-        float(service["collaborator_pay"]),
+        float(receipt_amount(service["price"], service["collaborator_pay"], service["financing"])),
         service["receipt_number"],
         issue_date,
     )
@@ -105,7 +113,8 @@ def send_receipt(config: Config, senders: Senders, service: dict[str, Any]) -> N
 
 def receipt_details(service: dict[str, Any], config: Config) -> list[tuple[str, str]]:
     symbol = config.invoice_currency_symbol
-    amount = f"{symbol}{int(service['collaborator_pay']):,}".replace(",", ".")
+    total = receipt_amount(service["price"], service["collaborator_pay"], service["financing"])
+    amount = f"{symbol}{int(total):,}".replace(",", ".")
     if service["kind"] == "clase":
         local = service["scheduled_at"].astimezone(ZoneInfo(config.timezone))
         when = ("Clase", local.strftime("%d/%m/%Y %H:%M"))
@@ -115,6 +124,17 @@ def receipt_details(service: dict[str, Any], config: Config) -> list[tuple[str, 
         ("Cliente", service["client_name"]),
         ("Trabajo", service["job"]),
         when,
+        *(
+            [
+                ("Pago base", f"{symbol}{int(service['collaborator_pay']):,}".replace(",", ".")),
+                (
+                    f"Financiamiento {int(FEE_COLLABORATOR * 100)}%",
+                    f"{symbol}{int(collaborator_fee(service['price'], service['financing'])):,}".replace(",", "."),
+                ),
+            ]
+            if service["financing"]
+            else []
+        ),
         ("Monto", amount),
     ]
 

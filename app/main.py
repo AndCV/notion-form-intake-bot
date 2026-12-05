@@ -37,6 +37,7 @@ load_dotenv()
 from lib import db, deferred, ledger, payments
 from lib.auth import verify_password
 from lib.config import Config, ConfigError, get_config
+from lib.financing import client_total
 from lib.pipeline import Senders, ServiceBusy, default_senders, process_service, send_receipt
 from lib.schemas import submission_from_service
 from lib.service_form import MAX_EMAILS, MAX_NAMES, parse_collaborator_form, parse_service_form
@@ -52,7 +53,7 @@ MONTH_NAMES = [
 # Single-valued form inputs, in the order the confirm page re-posts them.
 _FORM_FIELDS = (
     "service_date", "client_name", "job", "kind", "scheduled_at", "deadline",
-    "price", "notes", "hire", "collaborator_id", "collaborator_pay",
+    "price", "notes", "hire", "collaborator_id", "collaborator_pay", "financing",
 )  # fmt: skip
 
 
@@ -189,6 +190,7 @@ def create_app(config: Config | None = None, senders: Senders | None = None) -> 
             "hire": "1" if service["collaborator_id"] else "",
             "collaborator_id": str(service["collaborator_id"] or ""),
             "collaborator_pay": str(int(service["collaborator_pay"])),
+            "financing": "1" if service["financing"] else "",
         }
         return fields, list(service["emails"]), db.client_names(service)
 
@@ -513,9 +515,11 @@ def create_app(config: Config | None = None, senders: Senders | None = None) -> 
             if not errors:
                 try:
                     reissued_receipt = db.update_service(c, service_id, result.value)
-                    if service["invoice_sent_at"] and result.value.price != service["price"]:
+                    old_total = client_total(service["price"], service["financing"])
+                    new_total = client_total(result.value.price, result.value.financing)
+                    if service["invoice_sent_at"] and new_total != old_total:
                         reissued = db.reissue_invoice(
-                            c, service_id, service["invoice_number"], service["price"]
+                            c, service_id, service["invoice_number"], old_total
                         )
                 except db.ReceiptLocked:
                     errors = [
@@ -542,7 +546,10 @@ def create_app(config: Config | None = None, senders: Senders | None = None) -> 
             if not emails:
                 price_aviso = "precio_sin_correo"
             else:
-                difference = Decimal(new.price) - Decimal(service["price"])
+                # Amounts shown are what the client pays, financing included.
+                old_total = client_total(service["price"], service["financing"])
+                new_total = client_total(new.price, new.financing)
+                difference = new_total - old_total
                 sign = "+" if difference >= 0 else "−"
                 try:
                     with conn() as c:
@@ -562,8 +569,8 @@ def create_app(config: Config | None = None, senders: Senders | None = None) -> 
                         invoice_number=reissued,
                         replaces_invoice=service["invoice_number"],
                         invoice_pdf=invoice_pdf,
-                        old_price=money(service["price"]),
-                        new_price=money(new.price),
+                        old_price=money(old_total),
+                        new_price=money(new_total),
                         difference=f"{sign}{money(abs(difference))}",
                         # Only an increase has something to pay.
                         extra_to_pay=money(difference) if difference > 0 else None,

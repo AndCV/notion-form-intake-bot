@@ -312,6 +312,15 @@
                     <td class="qty">1</td>
                     <td class="total">{{ item_total }}</td>
                 </tr>
+                {% if financing_fee %}
+                <tr>
+                    <td class="num">02</td>
+                    <td>Financiamiento {{ financing_rate }}%</td>
+                    <td class="price">{{ financing_fee }}</td>
+                    <td class="qty">1</td>
+                    <td class="total">{{ financing_fee }}</td>
+                </tr>
+                {% endif %}
             </tbody>
         </table>
 
@@ -333,7 +342,7 @@
                 </div>
                 <div class="total-box">
                     <span class="label">TOTAL</span>
-                    <span class="value">{{ item_total }}</span>
+                    <span class="value">{{ grand_total }}</span>
                 </div>
             </div>
         </div>
