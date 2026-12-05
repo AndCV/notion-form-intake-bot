@@ -67,6 +67,7 @@
   <textarea id="notes" name="notes">{{ fields.notes or '' }}</textarea>
 
   <label class="check"><input type="checkbox" id="hire" name="hire" value="1" {{ "checked" if fields.hire }}> Contratar colaborador</label>
+  <label class="check"><input type="checkbox" name="financing" value="1" {{ "checked" if fields.financing }}> Financiamiento: el cliente paga a crédito (+15% en la factura)</label>
   <div id="hire-fields">
     {% if collaborators %}
     <label for="collaborator_id">Colaborador</label>

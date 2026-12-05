@@ -194,3 +194,26 @@ CREATE TABLE IF NOT EXISTS login_attempts (
   at      TIMESTAMPTZ NOT NULL DEFAULT now(),
   success BOOLEAN NOT NULL
 );
+
+-- --- Financing (lib/financing.py) -------------------------------------------
+-- The client can pay the work on credit: 15% on top, 8% of it to the
+-- collaborator, the rest is profit.
+ALTER TABLE services ADD COLUMN IF NOT EXISTS financing BOOLEAN NOT NULL DEFAULT FALSE;
+
+-- Generated columns can't be altered, so profit is rebuilt once, only while it
+-- still has the old formula (price - collaborator_pay).
+DO $$
+BEGIN
+  IF (
+    SELECT pg_get_expr(d.adbin, d.adrelid)
+    FROM pg_attrdef d
+    JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum
+    WHERE d.adrelid = 'services'::regclass AND a.attname = 'profit'
+  ) NOT LIKE '%financing%' THEN
+    ALTER TABLE services DROP COLUMN profit;
+    ALTER TABLE services ADD COLUMN profit NUMERIC(12, 2) GENERATED ALWAYS AS (
+      price - collaborator_pay
+      + CASE WHEN financing THEN ROUND(price * 0.15, 0) - ROUND(price * 0.08, 0) ELSE 0 END
+    ) STORED;
+  END IF;
+END $$;

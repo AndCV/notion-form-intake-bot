@@ -13,6 +13,8 @@ from datetime import date, datetime
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
+from .financing import owner_fee
+
 MAX_EMAILS = 5
 MAX_NAMES = 5
 KINDS = ("clase", "trabajo")
@@ -34,10 +36,12 @@ class ServiceInput:
     collaborator_pay: Decimal = Decimal(0)
     # Every client's name; client_name is them joined ("Ana y Luis").
     client_names: list[str] = field(default_factory=list)
+    # The client pays on credit (lib/financing.py).
+    financing: bool = False
 
     @property
     def profit(self) -> Decimal:
-        return self.price - self.collaborator_pay
+        return self.price - self.collaborator_pay + owner_fee(self.price, self.financing)
 
 
 @dataclass
@@ -186,5 +190,6 @@ def parse_service_form(
             emails=cleaned,
             collaborator_id=collaborator_id,
             collaborator_pay=collaborator_pay,
+            financing=get("financing") in ("1", "on", "true"),
         )
     )

@@ -1098,3 +1098,65 @@ def test_changing_price_and_pay_reissues_invoice_and_receipt_and_emails_both(cli
     assert len(fake.receipts) == 2 and fake.receipts[-1]["number"] == "0000002"
     assert fake.receipts[-1]["details"][-1] == ("Monto", "₡6.000")
     assert fake.price_credits[-1]["replaces_invoice"] == "0000042"
+
+
+def test_financing_is_saved_and_the_collaborator_receipt_shows_the_8_percent(client, fake):
+    """protects: a financed hired service pays the collaborator 8% of the price more, and the business keeps the rest;
+    fails_when: the receipt amount or its lines are wrong, or the profit ignores the business's 7%;
+    no_claim: the PDF's content is not checked, only the amounts sent."""
+    _login(client)
+    hired = dict(hire="1", collaborator_id="1", collaborator_pay="5000", financing="1")
+    sid = _service_id(_create(client, price="15000", **hired))
+
+    [row] = _rows("SELECT profit, financing FROM services WHERE id = %s", (sid,))
+    assert (row["profit"], row["financing"]) == (11050, True)
+    details = fake.receipts[0]["details"]
+    assert ("Monto", "₡6.200") in details
+    assert ("Pago base", "₡5.000") in details and ("Financiamiento 8%", "₡1.200") in details
+
+
+def test_turning_financing_on_reissues_the_invoice_with_the_client_total(client, fake):
+    """protects: financing changes what the client owes, so an invoiced service gets a new invoice with the total;
+    fails_when: the old invoice stays active or the new total is not sent;
+    no_claim: the invoice PDF's layout is not checked."""
+    _login(client)
+    sid = _service_id(_create(client, price="15000"))
+    data = _service_fields(price="15000", financing="1")
+    data |= {"csrf": _csrf(client, f"/servicios/{sid}/editar"), "emails": ["c@example.com"]}
+
+    response = client.post(f"/servicios/{sid}/editar", data=data, follow_redirects=False)
+
+    assert response.status_code == 303 and "precio=precio" in response.headers["location"]
+    [cancelled] = _rows("SELECT invoice_number, price FROM cancelled_invoices WHERE service_id = %s", (sid,))
+    assert cancelled["invoice_number"] == "0000042" and cancelled["price"] == 15000
+    assert fake.price_credits[-1]["old_price"] == "₡15.000"
+    assert fake.price_credits[-1]["new_price"] == "₡17.250"
+
+
+def test_turning_financing_on_reissues_the_receipt_with_the_collaborator_share(client, fake):
+    """protects: a sent receipt is reissued when financing raises the collaborator's amount;
+    fails_when: the collaborator is not sent the new amount, or the old receipt stays active;
+    no_claim: the receipt PDF's layout is not checked."""
+    _login(client)
+    hired = dict(hire="1", collaborator_id="1", collaborator_pay="5000")
+    sid = _service_id(_create(client, price="15000", **hired))
+    data = _service_fields(**(hired | {"price": "15000", "financing": "1"}))
+    data |= {"csrf": _csrf(client, f"/servicios/{sid}/editar"), "emails": ["a@example.com"]}
+
+    response = client.post(f"/servicios/{sid}/editar", data=data, follow_redirects=False)
+
+    assert "recibo=recibo" in response.headers["location"]
+    assert ("Monto", "₡6.200") in fake.receipts[-1]["details"]
+    [old] = _rows("SELECT receipt_number FROM cancelled_receipts WHERE service_id = %s", (sid,))
+    assert old["receipt_number"] == "0000001"
+
+
+def test_financed_service_sends_an_invoice_with_the_financing(client, fake):
+    """protects: the invoice carries the financing so its PDF shows the client's fee;
+    fails_when: the invoice is built from the plain price only;
+    no_claim: the PDF's rendering is covered in test_invoicing."""
+    _login(client)
+    _create(client, price="15000", hire="1", collaborator_id="1", collaborator_pay="5000", financing="1")
+
+    [(submission, _number)] = fake.invoices
+    assert submission.financing is True

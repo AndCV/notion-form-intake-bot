@@ -25,6 +25,8 @@ class AdvisorySubmission:
     calendar_event_id: str | None
     email_sent: bool
     price: float | None = None
+    # Set for financed services: the invoice adds the client's financing fee.
+    financing: bool = False
     detail: str | None = None
     invoice_number: str | None = None
     invoice_sent: bool = False
@@ -41,6 +43,8 @@ class ClassSubmission:
     calendar_event_id: str | None
     email_sent: bool
     price: float | None = None
+    # Set for financed services: the invoice adds the client's financing fee.
+    financing: bool = False
     detail: str | None = None
     invoice_number: str | None = None
     invoice_sent: bool = False
@@ -65,6 +69,7 @@ def submission_from_service(service: dict[str, Any], timezone: str) -> Submissio
         calendar_event_id=service["calendar_event_id"],
         email_sent=service["confirmation_sent_at"] is not None,
         price=float(service["price"]),
+        financing=bool(service.get("financing", False)),
         detail=service["notes"] or service["job"],
         invoice_number=service["invoice_number"],
         invoice_sent=service["invoice_sent_at"] is not None,
