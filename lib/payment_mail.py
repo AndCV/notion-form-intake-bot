@@ -56,6 +56,9 @@ from typing import Iterator
 BN_SENDER = "bncontacto@bncr.fi.cr"
 WINK_SENDER = "transacciones@holawink.com"
 BAC_SENDER = "notificacionbac@baccredomatic.cr"
+# Issuer of the Wink Visa credit cards: purchases on those cards are
+# notified by COOPENAE, not Wink (Wink only mails the balance payments).
+COOPENAE_SENDER = "coopenaevirtual@coopenae.fi.cr"
 
 
 @dataclass
@@ -193,12 +196,21 @@ def parse_bn_statement_debits(text: str) -> tuple[str, list[Movement]]:
 # merchant capture the way an unanchored, whitespace-collapsed match would.
 _BN_VOUCHER_WHEN = re.compile(
     r"^(?P<merchant>[A-Z0-9ÁÉÍÓÚÑ.,'/&-]+(?: [A-Z0-9ÁÉÍÓÚÑ.,'/&-]+)*)$\n"
-    r"^(?P<month>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(?P<day>\d{1,2}),\s*(?P<year>\d{4})"
+    r"^(?P<month>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|Ene|Abr|Ago|Dic)\s+(?P<day>\d{1,2}),\s*(?P<year>\d{4})"
     r"\s*-\s*(?P<time>\d{1,2}:\d{2}\s*[ap]\.m\.)$",
     re.M,
 )
+# BN's voucher date can come out with Spanish abbreviations (Ene, Abr, Ago, Dic)
+# instead of the English ones the statement uses; map both to month numbers.
+_BN_VOUCHER_MONTHS = {
+    "Jan": 1, "Feb": 2, "Mar": 3, "Apr": 4, "May": 5, "Jun": 6,
+    "Jul": 7, "Aug": 8, "Sep": 9, "Oct": 10, "Nov": 11, "Dec": 12,
+    "Ene": 1, "Abr": 4, "Ago": 8, "Dic": 12,
+}
 _BN_VOUCHER_AUT = re.compile(r"NRO\.\s*AUT:?\s*(?P<auth>\d+)")
 _BN_VOUCHER_REF = re.compile(r"\bREF:?\s*(?P<ref>\d+)")
+# The card line is masked: "MASTERCARD    ************9117" -> last four digits.
+_BN_VOUCHER_CARD = re.compile(r"\*{4,}\s*(?P<last4>\d{4})\b")
 # BN cards also bill foreign purchases straight in USD (no conversion line) --
 # the currency sits right before the amount, same comma-decimal format as CRC.
 _BN_VOUCHER_TOTAL = re.compile(r"TOTAL:?\s*(?P<currency>CRC|USD)\s*(?P<amount>[\d.,]+)")
@@ -232,11 +244,17 @@ def parse_bn_voucher(text: str, message_id: str) -> Movement | None:
     when = _BN_VOUCHER_WHEN.search(norm)
     auth = _BN_VOUCHER_AUT.search(norm)
     total = _BN_VOUCHER_TOTAL.search(norm)
-    if not (when and auth and total) or when["month"] not in _BAC_MONTHS:
+    if not (when and auth and total) or when["month"] not in _BN_VOUCHER_MONTHS:
         return None
-    occurred = date(int(when["year"]), _BAC_MONTHS[when["month"]], int(when["day"]))
+    occurred = date(int(when["year"]), _BN_VOUCHER_MONTHS[when["month"]], int(when["day"]))
     ref = _BN_VOUCHER_REF.search(norm)
-    description = f"Compra con BN (REF {ref['ref']})" if ref else "Compra con BN"
+    card = _BN_VOUCHER_CARD.search(norm)
+    details = []
+    if card:
+        details.append(f"tarjeta terminada en {card['last4']}")
+    if ref:
+        details.append(f"REF {ref['ref']}")
+    description = "Compra con BN" + (f" ({', '.join(details)})" if details else "")
     return Movement(
         source="bn_voucher",
         occurred_on=occurred,
@@ -471,6 +489,36 @@ def parse_bac_transaction(html: str, message_id: str) -> Movement | None:
     )
 
 
+# --- COOPENAE "Notificacion de transaccion" (Wink Visa card) ---------------
+
+_COOPENAE_TXN = re.compile(
+    r"transaccion en (?P<merchant>.+?), el (?P<day>\d{2})-(?P<month>\d{2})-(?P<year>\d{4})"
+    r" a las \d{1,2}:\d{2} con su tarjeta (?P<brand>\w+) terminada en (?P<last4>\d{4})"
+    r".*?referencia (?P<ref>\d+), por (?P<currency>COLONES|DOLARES) (?P<amount>[\d,]+\.\d{2})",
+    re.I,
+)
+_COOPENAE_CURRENCIES = {"COLONES": "CRC", "DOLARES": "USD"}
+
+
+def parse_coopenae_transaction(html: str, message_id: str) -> Movement | None:
+    """One COOPENAE "Notificacion de transaccion" email (HTML only: a single
+    sentence with merchant, dd-mm-yyyy date, card last four, reference and
+    amount in COLONES or DOLARES) -> a Movement, or None when the sentence
+    isn't there (e.g. the monthly "Estado de cuenta" from the same sender)."""
+    m = _COOPENAE_TXN.search(_strip_html(html))
+    if not m:
+        return None
+    return Movement(
+        source="coopenae_transaction",
+        occurred_on=date(int(m["year"]), int(m["month"]), int(m["day"])),
+        amount=_amount(m["amount"]),
+        counterparty=m["merchant"].strip(),
+        description=f"Compra con tarjeta {m['brand'].title()} terminada en {m['last4']} (REF {m['ref']})",
+        external_ref=message_id,
+        currency=_COOPENAE_CURRENCIES[m["currency"].upper()],
+    )
+
+
 # --- Gmail (IMAP) ------------------------------------------------------------
 
 
@@ -533,6 +581,7 @@ class GmailReader:
         ("wink_bill_payment", f"from:{WINK_SENDER}", "pago de servicios"),
         ("bn_voucher", f"from:{BN_SENDER} subject:voucher", "voucher digital"),
         ("apple_receipt", f"from:{APPLE_SENDER}", "recibo de apple"),
+        ("coopenae_transaction", f"from:{COOPENAE_SENDER} subject:transaccion", "notificacion de transaccion"),
     ]
 
     def items(
@@ -557,7 +606,7 @@ class GmailReader:
                 msg = email.message_from_bytes(data[0][1])
                 if kind in ("wink_send", "wink_transaction", "wink_bill_payment"):
                     yield MailItem(message_id, kind, subject, text=_text_body(msg))
-                elif kind == "bac_transaction":
+                elif kind in ("bac_transaction", "coopenae_transaction"):
                     yield MailItem(message_id, kind, subject, html=_html_body(msg))
                 elif kind in ("bn_voucher", "apple_receipt"):
                     yield MailItem(message_id, kind, subject, text=_text_body(msg) or _html_body(msg))

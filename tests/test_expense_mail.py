@@ -10,7 +10,9 @@ from lib.payment_mail import (
     parse_bac_transaction,
     parse_bn_statement_debits,
     parse_bn_voucher,
+    parse_coopenae_transaction,
     parse_wink_bill_payment,
+    parse_wink_send,
     parse_wink_transaction,
 )
 
@@ -194,6 +196,7 @@ def test_bn_voucher_reads_merchant_amount_and_date():
     assert m.occurred_on == date(2026, 11, 4)
     assert m.source == "bn_voucher" and m.external_ref == "<bnvoucher1@x>"
     assert "630813361230" in m.description
+    assert "9117" in m.description
 
 
 BN_VOUCHER_USD = """Estimado señor(a): CUBILLO VILLALOBOS ANDRES DAVID
@@ -224,6 +227,30 @@ def test_bn_voucher_in_usd_is_tagged_as_foreign_currency():
     assert m.amount == Decimal("3.27")
     assert m.counterparty == "MERPAGO MARQUESITAS SOLIDARIDAD MEX"
     assert m.occurred_on == date(2026, 11, 11)
+
+
+BN_VOUCHER_SPANISH_MONTH = """STARBUCKS LA TRINIDAD ALAJUELA CRI
+Dic 4, 2026 - 09:22 a.m.
+MASTERCARD    ************6000
+NRO. AUT:    508017
+REF:    54715353
+TOTAL:    CRC 9900,00
+"""
+
+
+def test_bn_voucher_accepts_spanish_month_abbreviation():
+    """protects: a BN "Voucher Digital" whose date uses the Spanish abbreviation
+      ("Dic" for diciembre) is still read as a Movement, not silently dropped;
+    fails_when: the month regex only accepts the English abbreviations and
+      parse_bn_voucher returns None for a valid Spanish-month voucher."""
+    m = parse_bn_voucher(BN_VOUCHER_SPANISH_MONTH, "<bnvoucher4@x>")
+
+    assert m is not None
+    assert m.counterparty == "STARBUCKS LA TRINIDAD ALAJUELA CRI"
+    assert m.amount == Decimal("9900.00")
+    assert m.occurred_on == date(2026, 12, 4)
+    assert "54715353" in m.description
+    assert "6000" in m.description
 
 
 def test_bn_voucher_missing_fields_returns_none():
@@ -295,3 +322,81 @@ def test_apple_receipt_missing_fields_returns_none():
     fails_when: a required field (receipt date, item+amount) is missing but a Movement
       is built anyway."""
     assert parse_apple_receipt("Tu ID de Apple se usó para iniciar sesión.", "<apple2@x>") is None
+
+
+WINK_CARD_PAYMENT = """¡Pago de tarjeta de crédito exitoso!
+
+Hola Winker, te informamos que se ha efectuado exitosamente el pago de la tarjeta de crédito:
+
+Tarjeta de crédito: XXXX XXXX XXXX 4880
+Titular: Andres Cubillo Villalobos
+Tipo de pago: Pago de contado
+Monto: ₡50,888.29
+"""
+
+
+def test_wink_card_payment_is_not_an_expense():
+    """protects: Wink's "Pago de tarjeta de crédito" (paying the card's balance) isn't read
+      as a Movement, since the card's purchases are already counted one by one;
+    fails_when: a Wink parser builds a Movement from the balance-payment email, which
+      would count the same spend twice."""
+    assert parse_wink_bill_payment(WINK_CARD_PAYMENT, "<winkcardpay@x>") is None
+    assert parse_wink_transaction(WINK_CARD_PAYMENT, "<winkcardpay@x>") is None
+    assert parse_wink_send(WINK_CARD_PAYMENT, "<winkcardpay@x>") is None
+
+
+def _coopenae_html(body: str) -> str:
+    return (
+        '<html><head><title>Coopenae</title></head><body>'
+        '<h2 style="text-align:center;">Transacci&oacute;n COOPENAE</h2>'
+        f'<p style="text-align:left;">    COOPENAE informa que {body}</p>'
+        "<p>Importante: Si desea mas informacion comuniquese al 2257-0000.</p>"
+        "</body></html>"
+    )
+
+
+COOPENAE_CRC_HTML = _coopenae_html(
+    "se ha realizado una transaccion en SUPER EJEMPLO             Curridabat   CR, "
+    "el 10-12-2026 a las 17:03 con su tarjeta Visa terminada en 1234, "
+    "autorizacion 965178, referencia 634423656653, por COLONES 4,000.00."
+)
+COOPENAE_USD_HTML = _coopenae_html(
+    "se ha realizado una transaccion en TIENDA EJEMPLO CANCUN QROO MX, "
+    "el 15-11-2026 a las 13:32 con su tarjeta Visa terminada en 1234, "
+    "autorizacion 665203, referencia 631919506203, por DOLARES 53.26."
+)
+
+
+def test_coopenae_transaction_reads_crc_purchase():
+    """protects: a COOPENAE "Notificacion de transaccion" (the issuer behind the Wink
+      Visa card) becomes a CRC Movement with the merchant, day and card's last four;
+    fails_when: the HTML-only body, the dd-mm-yyyy date or the COLONES amount isn't
+      read, so that card's purchases never reach the nightly total."""
+    m = parse_coopenae_transaction(COOPENAE_CRC_HTML, "<coop1@x>")
+    assert m is not None
+    assert m.source == "coopenae_transaction"
+    assert m.occurred_on == date(2026, 12, 10)
+    assert m.amount == Decimal("4000.00")
+    assert m.currency == "CRC"
+    assert m.counterparty == "SUPER EJEMPLO Curridabat CR"
+    assert "1234" in m.description
+    assert m.external_ref == "<coop1@x>"
+
+
+def test_coopenae_transaction_reads_usd_purchase():
+    """protects: a purchase COOPENAE billed in DOLARES is kept as a USD Movement
+      instead of being dropped or added to the colones total;
+    fails_when: DOLARES isn't mapped to USD."""
+    m = parse_coopenae_transaction(COOPENAE_USD_HTML, "<coop2@x>")
+    assert m is not None
+    assert m.currency == "USD"
+    assert m.amount == Decimal("53.26")
+    assert m.occurred_on == date(2026, 11, 15)
+
+
+def test_coopenae_unrelated_email_returns_none():
+    """protects: COOPENAE's monthly "Estado de cuenta" email (same sender) isn't read as
+      a purchase;
+    fails_when: a Movement is built without the transaction sentence."""
+    html = "<p>Adjunto encontrara el Estado de Cuenta de su Tarjeta de Credito.</p>"
+    assert parse_coopenae_transaction(html, "<coop3@x>") is None

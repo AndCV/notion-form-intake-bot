@@ -32,6 +32,7 @@ SOURCE_LABELS = {
     "wink_transaction": "Wink",
     "wink_bill_payment": "Wink",
     "bac_transaction": "BAC",
+    "coopenae_transaction": "Wink Visa",
     "apple_receipt": "Apple",
 }
 
