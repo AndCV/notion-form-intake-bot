@@ -56,6 +56,9 @@ from typing import Iterator
 BN_SENDER = "bncontacto@bncr.fi.cr"
 WINK_SENDER = "transacciones@holawink.com"
 BAC_SENDER = "notificacionbac@baccredomatic.cr"
+# Issuer of the Wink Visa credit cards: purchases on those cards are
+# notified by COOPENAE, not Wink (Wink only mails the balance payments).
+COOPENAE_SENDER = "coopenaevirtual@coopenae.fi.cr"
 
 
 @dataclass
@@ -486,6 +489,36 @@ def parse_bac_transaction(html: str, message_id: str) -> Movement | None:
     )
 
 
+# --- COOPENAE "Notificacion de transaccion" (Wink Visa card) ---------------
+
+_COOPENAE_TXN = re.compile(
+    r"transaccion en (?P<merchant>.+?), el (?P<day>\d{2})-(?P<month>\d{2})-(?P<year>\d{4})"
+    r" a las \d{1,2}:\d{2} con su tarjeta (?P<brand>\w+) terminada en (?P<last4>\d{4})"
+    r".*?referencia (?P<ref>\d+), por (?P<currency>COLONES|DOLARES) (?P<amount>[\d,]+\.\d{2})",
+    re.I,
+)
+_COOPENAE_CURRENCIES = {"COLONES": "CRC", "DOLARES": "USD"}
+
+
+def parse_coopenae_transaction(html: str, message_id: str) -> Movement | None:
+    """One COOPENAE "Notificacion de transaccion" email (HTML only: a single
+    sentence with merchant, dd-mm-yyyy date, card last four, reference and
+    amount in COLONES or DOLARES) -> a Movement, or None when the sentence
+    isn't there (e.g. the monthly "Estado de cuenta" from the same sender)."""
+    m = _COOPENAE_TXN.search(_strip_html(html))
+    if not m:
+        return None
+    return Movement(
+        source="coopenae_transaction",
+        occurred_on=date(int(m["year"]), int(m["month"]), int(m["day"])),
+        amount=_amount(m["amount"]),
+        counterparty=m["merchant"].strip(),
+        description=f"Compra con tarjeta {m['brand'].title()} terminada en {m['last4']} (REF {m['ref']})",
+        external_ref=message_id,
+        currency=_COOPENAE_CURRENCIES[m["currency"].upper()],
+    )
+
+
 # --- Gmail (IMAP) ------------------------------------------------------------
 
 
@@ -548,6 +581,7 @@ class GmailReader:
         ("wink_bill_payment", f"from:{WINK_SENDER}", "pago de servicios"),
         ("bn_voucher", f"from:{BN_SENDER} subject:voucher", "voucher digital"),
         ("apple_receipt", f"from:{APPLE_SENDER}", "recibo de apple"),
+        ("coopenae_transaction", f"from:{COOPENAE_SENDER} subject:transaccion", "notificacion de transaccion"),
     ]
 
     def items(
@@ -572,7 +606,7 @@ class GmailReader:
                 msg = email.message_from_bytes(data[0][1])
                 if kind in ("wink_send", "wink_transaction", "wink_bill_payment"):
                     yield MailItem(message_id, kind, subject, text=_text_body(msg))
-                elif kind == "bac_transaction":
+                elif kind in ("bac_transaction", "coopenae_transaction"):
                     yield MailItem(message_id, kind, subject, html=_html_body(msg))
                 elif kind in ("bn_voucher", "apple_receipt"):
                     yield MailItem(message_id, kind, subject, text=_text_body(msg) or _html_body(msg))

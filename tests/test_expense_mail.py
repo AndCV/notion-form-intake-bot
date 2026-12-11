@@ -10,6 +10,7 @@ from lib.payment_mail import (
     parse_bac_transaction,
     parse_bn_statement_debits,
     parse_bn_voucher,
+    parse_coopenae_transaction,
     parse_wink_bill_payment,
     parse_wink_send,
     parse_wink_transaction,
@@ -342,3 +343,60 @@ def test_wink_card_payment_is_not_an_expense():
     assert parse_wink_bill_payment(WINK_CARD_PAYMENT, "<winkcardpay@x>") is None
     assert parse_wink_transaction(WINK_CARD_PAYMENT, "<winkcardpay@x>") is None
     assert parse_wink_send(WINK_CARD_PAYMENT, "<winkcardpay@x>") is None
+
+
+def _coopenae_html(body: str) -> str:
+    return (
+        '<html><head><title>Coopenae</title></head><body>'
+        '<h2 style="text-align:center;">Transacci&oacute;n COOPENAE</h2>'
+        f'<p style="text-align:left;">    COOPENAE informa que {body}</p>'
+        "<p>Importante: Si desea mas informacion comuniquese al 2257-0000.</p>"
+        "</body></html>"
+    )
+
+
+COOPENAE_CRC_HTML = _coopenae_html(
+    "se ha realizado una transaccion en SUPER EJEMPLO             Curridabat   CR, "
+    "el 10-12-2026 a las 17:03 con su tarjeta Visa terminada en 1234, "
+    "autorizacion 965178, referencia 634423656653, por COLONES 4,000.00."
+)
+COOPENAE_USD_HTML = _coopenae_html(
+    "se ha realizado una transaccion en TIENDA EJEMPLO CANCUN QROO MX, "
+    "el 15-11-2026 a las 13:32 con su tarjeta Visa terminada en 1234, "
+    "autorizacion 665203, referencia 631919506203, por DOLARES 53.26."
+)
+
+
+def test_coopenae_transaction_reads_crc_purchase():
+    """protects: a COOPENAE "Notificacion de transaccion" (the issuer behind the Wink
+      Visa card) becomes a CRC Movement with the merchant, day and card's last four;
+    fails_when: the HTML-only body, the dd-mm-yyyy date or the COLONES amount isn't
+      read, so that card's purchases never reach the nightly total."""
+    m = parse_coopenae_transaction(COOPENAE_CRC_HTML, "<coop1@x>")
+    assert m is not None
+    assert m.source == "coopenae_transaction"
+    assert m.occurred_on == date(2026, 12, 10)
+    assert m.amount == Decimal("4000.00")
+    assert m.currency == "CRC"
+    assert m.counterparty == "SUPER EJEMPLO Curridabat CR"
+    assert "1234" in m.description
+    assert m.external_ref == "<coop1@x>"
+
+
+def test_coopenae_transaction_reads_usd_purchase():
+    """protects: a purchase COOPENAE billed in DOLARES is kept as a USD Movement
+      instead of being dropped or added to the colones total;
+    fails_when: DOLARES isn't mapped to USD."""
+    m = parse_coopenae_transaction(COOPENAE_USD_HTML, "<coop2@x>")
+    assert m is not None
+    assert m.currency == "USD"
+    assert m.amount == Decimal("53.26")
+    assert m.occurred_on == date(2026, 11, 15)
+
+
+def test_coopenae_unrelated_email_returns_none():
+    """protects: COOPENAE's monthly "Estado de cuenta" email (same sender) isn't read as
+      a purchase;
+    fails_when: a Movement is built without the transaction sentence."""
+    html = "<p>Adjunto encontrara el Estado de Cuenta de su Tarjeta de Credito.</p>"
+    assert parse_coopenae_transaction(html, "<coop3@x>") is None

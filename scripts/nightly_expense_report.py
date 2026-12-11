@@ -7,7 +7,7 @@ month's last day, also sends a month-total summary.
 Runs nightly from .github/workflows/expense_report.yml, shortly after
 midnight (TIMEZONE, default America/Costa_Rica). Reads BN statement debits,
 BN same-day vouchers, Wink sends, Wink card transactions, Wink bill
-payments, BAC transactions and Apple receipts (lib/payment_mail.py) for the
+payments, COOPENAE (Wink Visa) card purchases, BAC transactions and Apple receipts (lib/payment_mail.py) for the
 day that just ended, excludes Wink sends already recorded as collaborator payouts in
 payment_events (read-only -- see lib/expenses.py), and messages the total
 to a Telegram bot (lib/telegram.py) -- not WhatsApp: Meta's Cloud API needs
@@ -48,6 +48,7 @@ from lib.payment_mail import (
     parse_bac_transaction,
     parse_bn_statement_debits,
     parse_bn_voucher,
+    parse_coopenae_transaction,
     parse_wink_bill_payment,
     parse_wink_send,
     parse_wink_transaction,
@@ -110,7 +111,7 @@ def main() -> int:
     owner = ""
     stats = {
         "emails": 0, "debits": 0, "sends": 0, "bac": 0, "wink_txn": 0, "wink_bill": 0,
-        "bn_voucher": 0, "apple": 0,
+        "bn_voucher": 0, "apple": 0, "coopenae": 0,
     }  # fmt: skip
     try:
         # BN's statement email isn't sent the day of the transaction -- it's
@@ -136,6 +137,7 @@ def main() -> int:
             GmailReader.EXPENSE_WANTED[4],
             GmailReader.EXPENSE_WANTED[5],
             GmailReader.EXPENSE_WANTED[6],
+            GmailReader.EXPENSE_WANTED[7],
         ]
         for item in reader.items(range_start, skip=set(), wanted=same_day_wanted):
             stats["emails"] += 1
@@ -164,6 +166,11 @@ def main() -> int:
                 if voucher and range_start <= voucher.occurred_on <= yesterday:
                     stats["bn_voucher"] += 1
                     movements.append(voucher)
+            elif item.kind == "coopenae_transaction":
+                coop = parse_coopenae_transaction(item.html or "", item.message_id)
+                if coop and range_start <= coop.occurred_on <= yesterday:
+                    stats["coopenae"] += 1
+                    movements.append(coop)
             elif item.kind == "apple_receipt":
                 receipt = parse_apple_receipt(item.text or "", item.message_id)
                 if receipt and range_start <= receipt.occurred_on <= yesterday:
